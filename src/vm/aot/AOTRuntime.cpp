@@ -260,6 +260,110 @@ extern "C" double aot_make_closure_helper(void *vm_ptr, void *fn_ptr, const char
     return aot_make_closure_with_upvalues_helper(vm_ptr, fn_ptr, name, meta, nullptr, nullptr);
 }
 
+// OP_BUILD_LIST: construct ObjList from `count` contiguous stack slots.
+extern "C" double aot_build_list_helper(double *elems, int count)
+{
+    std::vector<VMValue> values;
+    values.reserve(count > 0 ? static_cast<size_t>(count) : 0);
+    for (int i = 0; i < count; ++i)
+        values.push_back(fromBits(elems[i]));
+    return toBits(VMValue(static_cast<Obj *>(new ObjList(values))));
+}
+
+// OP_BUILD_MAP: construct ObjMap from `count` (key, value) pairs on the stack.
+// Iterates in reverse to match VM::run()'s pop order when keys repeat.
+extern "C" double aot_build_map_helper(double *pairs, int count)
+{
+    auto *map = new ObjMap();
+    for (int i = count - 1; i >= 0; --i)
+    {
+        VMValue key = fromBits(pairs[i * 2]);
+        VMValue val = fromBits(pairs[i * 2 + 1]);
+        map->values[key] = val;
+    }
+    return toBits(VMValue(static_cast<Obj *>(map)));
+}
+
+// OP_INDEX_GET: index into list, string (UTF-8 codepoint), or map, matching
+// VM::executeIndexGet() semantics and panic messages.
+extern "C" double aot_index_get_helper(double obj_bits, double idx_bits)
+{
+    VMValue obj = fromBits(obj_bits);
+    VMValue idx = fromBits(idx_bits);
+    if (obj.isList())
+    {
+        auto *list = obj.asList();
+        if (!idx.isNumber())
+            panic("List index must be a number.");
+        int i = static_cast<int>(idx.asNumber());
+        if (i < 0 || i >= static_cast<int>(list->elements.size()))
+            panic("Index out of bounds.");
+        return toBits(list->elements[static_cast<size_t>(i)]);
+    }
+    if (obj.isString())
+    {
+        std::string str = obj.asString()->flatten();
+        if (!idx.isNumber())
+            panic("String index must be a number.");
+        int i = static_cast<int>(idx.asNumber());
+        int len = utf8_length(str);
+        if (i < 0 || i >= len)
+            panic("String index out of bounds.");
+        return toBits(VMValue(utf8_char_at(str, i)));
+    }
+    if (obj.isMap())
+    {
+        auto *map = obj.asMap();
+        auto it = map->values.find(idx);
+        if (it != map->values.end())
+            return toBits(it->second);
+        return toBits(VMValue(nullptr));
+    }
+    panic("Can only index into lists, maps, or strings.");
+}
+
+// OP_INDEX_SET: mutate list or map element, returning the assigned value.
+extern "C" double aot_index_set_helper(double obj_bits, double idx_bits, double val_bits)
+{
+    VMValue obj = fromBits(obj_bits);
+    VMValue idx = fromBits(idx_bits);
+    VMValue val = fromBits(val_bits);
+    if (obj.isList())
+    {
+        auto *list = obj.asList();
+        if (!idx.isNumber())
+            panic("List index must be a number.");
+        int i = static_cast<int>(idx.asNumber());
+        if (i < 0 || i >= static_cast<int>(list->elements.size()))
+            panic("Index out of bounds.");
+        list->elements[static_cast<size_t>(i)] = val;
+        return val_bits;
+    }
+    if (obj.isMap())
+    {
+        auto *map = obj.asMap();
+        map->values[idx] = val;
+        return val_bits;
+    }
+    panic("Can only set elements in lists or maps.");
+}
+
+// OP_ITER_HAS_NEXT: check whether `idx` is still within list or UTF-8 string bounds.
+extern "C" double aot_iter_has_next_helper(double iterable_bits, double idx_bits)
+{
+    VMValue iterable = fromBits(iterable_bits);
+    VMValue idx = fromBits(idx_bits);
+    if (idx.isNumber())
+    {
+        int i = static_cast<int>(idx.asNumber());
+        if (iterable.isList())
+            return toBits(VMValue(i < static_cast<int>(iterable.asList()->elements.size())));
+        if (iterable.isString())
+            return toBits(VMValue(i < utf8_length(iterable.asString()->flatten())));
+    }
+    panic("Invalid operand types for iteration.");
+}
+
 // OP_CALL: dispatch native functions and AOT-compiled user closures with the
 // same arity validation, default-parameter nil padding, and recursion depth
 // limit as VM::executeCall().
