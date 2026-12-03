@@ -492,6 +492,10 @@ VMValue VM::callClosure(VMValue closureVal, int argCount, VMValue *args)
     if (!closureVal.isClosure())
         return nullptr;
     auto closure = closureVal.asClosure();
+    if (!closure->function->chunk && closure->function->jitAddr && aotCallClosureFn)
+    {
+        return aotCallClosureFn(this, closure, argCount, args);
+    }
 
     int initialFrameCount = static_cast<int>(frames.size());
 

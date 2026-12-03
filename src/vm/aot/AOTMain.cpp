@@ -35,6 +35,9 @@
 namespace trypillia::aot
 {
 
+extern "C" VMValue aot_vm_call_closure_bridge(VM *vm, ObjClosure *closure, int argCount, VMValue *args);
+extern "C" void aot_close_upvalues_helper(double *frameBase, int fromSlot);
+
 // Pointer to the resolved AOT-compiled entry function. The
 // function signature mirrors the runtime-JIT's JitFunc:
 //   double entry(void *vm, double *args, int argCount, double n)
@@ -69,6 +72,7 @@ extern "C" int trypillia_aot_main(int argc, char **argv)
     }
 
     VM vm;
+    vm.aotCallClosureFn = &aot_vm_call_closure_bridge;
     // args layout: slot 0 = callee (unused here, the user called us
     // directly), slot 1..argc = script arguments (strings).
     //
@@ -90,6 +94,7 @@ extern "C" int trypillia_aot_main(int argc, char **argv)
     // top-level script this is unused, but the ABI requires the
     // slot to exist.
     g_entry_fn(&vm, args, 0, 0.0);
+    aot_close_upvalues_helper(args, 0);
     return 0;
 }
 

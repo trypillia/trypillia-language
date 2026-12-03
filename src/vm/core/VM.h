@@ -70,6 +70,7 @@ class VM
     JITCompiler jit;
     std::unordered_map<void *, JitFunc> compiledFuncs;
     bool jitDeoptNeeded = false;
+    VMValue (*aotCallClosureFn)(VM *vm, ObjClosure *closure, int argCount, VMValue *args) = nullptr;
 
     bool suppressRuntimeErrors = false;
     bool collectCoverage = false;
