@@ -247,6 +247,7 @@ bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, c
     shstrtab.intern(".symtab");
     shstrtab.intern(".strtab");
     shstrtab.intern(".shstrtab");
+    shstrtab.intern(".note.GNU-stack");
 
     strtab.intern("");
 
@@ -351,7 +352,7 @@ bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, c
     const int idx_symtab = 4;
     const int idx_strtab = 5;
     const int idx_shstrtab = 6;
-    const int total_sections = 7;
+    const int total_sections = 8;
 
     // Patch the section-symbols' shndx.
     {
@@ -611,6 +612,19 @@ bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, c
     shdr.sh_type = SHT_STRTAB;
     shdr.sh_offset = off_shstrtab;
     shdr.sh_size = shstrtab.bytes.size();
+    shdr.sh_addralign = 1;
+    writeShdr(out, shdr);
+
+    // .note.GNU-stack (empty, no flags). Its presence tells the linker
+    // that this object does not require an executable stack, avoiding
+    // the "missing .note.GNU-stack section implies executable stack"
+    // warning and the resulting W^X regression.
+    shdr = {};
+    shdr.sh_name = shstrtab.intern(".note.GNU-stack");
+    shdr.sh_type = SHT_PROGBITS;
+    shdr.sh_flags = 0;
+    shdr.sh_offset = off_shdrs;
+    shdr.sh_size = 0;
     shdr.sh_addralign = 1;
     writeShdr(out, shdr);
 
