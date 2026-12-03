@@ -10,6 +10,7 @@
 #include "../../native/StdLib.h"
 #include "../../utils/ErrorHandling.h"
 #include "../lexer/Lexer.h"
+#include "../module/ModuleLoader.h"
 #include "../parser/Parser.h"
 #include "../symbol/SymbolTable.h"
 
@@ -520,59 +521,27 @@ class SemanticVisitor : public ASTVisitor
 
     void loadModuleFile(const std::string &filename)
     {
-        std::string path = filename;
-        if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+        ModuleLoader loader;
+        if (loadedModules)
         {
-            path = path.substr(1, path.size() - 2);
+            loader.loadedModules = *loadedModules;
         }
-
-        if (!path.empty() && path.front() != '/')
+        ModuleLoadResult result = loader.load(filename, currentFilename);
+        if (loadedModules)
         {
-            size_t slashPos = currentFilename.find_last_of('/');
-            if (slashPos != std::string::npos)
-            {
-                path = currentFilename.substr(0, slashPos + 1) + path;
-            }
+            *loadedModules = loader.loadedModules;
+        }
+        if (!result.ok || result.alreadyLoaded || !result.ast)
+        {
+            return;
         }
 
         std::string previousFilename = currentFilename;
         std::string previousNamespace = currentNamespace;
         std::map<std::string, std::string> previousUseAliases = useAliases;
-        currentFilename = path;
-
-        std::ifstream file(path);
-        if (!file.is_open())
-        {
-            std::string cwd = std::filesystem::current_path().string();
-            std::string libPath = cwd + "/lib/" + path.substr(path.find_last_of('/') + 1);
-            file.open(libPath);
-            if (file.is_open())
-            {
-                currentFilename = libPath;
-            }
-        }
-
-        if (!file.is_open())
-        {
-            currentFilename = previousFilename;
-            return;
-        }
-
-        std::string canonicalPath = std::filesystem::weakly_canonical(currentFilename).string();
-        if (loadedModules && !loadedModules->insert(canonicalPath).second)
-        {
-            currentFilename = previousFilename;
-            return;
-        }
-        std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        Lexer lexer(source);
-        Parser parser(lexer);
-        ASTNode *ast = parser.parse();
-        if (ast)
-        {
-            ast->accept(this);
-            delete ast;
-        }
+        currentFilename = result.canonicalPath;
+        result.ast->accept(this);
+        delete result.ast;
         currentFilename = previousFilename;
         currentNamespace = previousNamespace;
         useAliases = previousUseAliases;
