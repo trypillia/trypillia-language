@@ -17,12 +17,12 @@ class SemanticVisitor : public ASTVisitor
 {
   public:
     std::string currentFilename = "";
+    std::unordered_set<std::string> *loadedModules = nullptr;
 
   private:
     SymbolTable *currentScope;
     std::string currentNamespace = "";
     std::map<std::string, std::string> useAliases;
-    std::unordered_set<std::string> *loadedModules = nullptr;
 
     std::string resolveName(const std::string &name)
     {

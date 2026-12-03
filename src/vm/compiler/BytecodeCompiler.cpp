@@ -15,11 +15,13 @@
 
 class CompilerVisitor : public ASTVisitor
 {
+  public:
+    std::unordered_set<std::string> *loadedModules = nullptr;
+
   private:
     Chunk *chunk;
     std::string compiler_filename;
     SymbolTable *globalSymbols;
-    std::unordered_set<std::string> *loadedModules = nullptr;
 
     struct Local
     {
