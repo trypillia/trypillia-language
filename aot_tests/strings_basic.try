@@ -1,0 +1,34 @@
+let empty = "";
+let hello = "Hello";
+let ukr = "Привіт, Трипілля!";
+
+print(empty);
+print(hello);
+print(ukr);
+print(hello + ", " + "world!");
+print("num=" + 42);
+print(42 + "!");
+print("bool=" + true + " nil=" + nil);
+
+let ab = "a" + "b";
+print(ab == "ab");
+print(ab != "ab");
+print(ab == "ac");
+print("1" == 1);
+print(!empty);
+print(!hello);
+
+fn greet(name, n) {
+    let s = "";
+    for (let i = 0; i < n; i = i + 1) {
+        s = s + name;
+    }
+    return s;
+}
+print(greet("ha", 3));
+
+fn fib(n) {
+    if (n < 2) return n;
+    return fib(n - 1) + fib(n - 2);
+}
+print("fib(15)=" + fib(15));
