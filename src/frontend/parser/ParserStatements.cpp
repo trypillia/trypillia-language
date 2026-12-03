@@ -93,6 +93,8 @@ StmtNode *Parser::loadStatement()
     consume(TokenType::STRING);
     Token semicolon = currentToken;
     consume(TokenType::SEMICOLON);
+    ErrorHandling::reportWarning("`load` is deprecated; use `import` instead at line " +
+                                 std::to_string(keywordLoad.line));
     return new LoadStmt(keywordLoad, filename, semicolon);
 }
 
