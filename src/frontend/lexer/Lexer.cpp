@@ -31,6 +31,7 @@ static std::unordered_map<std::string, TokenType> keywords = {{"class", TokenTyp
                                                               {"using", TokenType::USING},
                                                               {"namespace", TokenType::NAMESPACE},
                                                               {"use", TokenType::USE},
+                                                              {"import", TokenType::IMPORT},
                                                               {"as", TokenType::AS},
                                                               {"destroy", TokenType::DESTROY},
                                                               {"switch", TokenType::SWITCH},
