@@ -1,0 +1,43 @@
+// Lists: literals, indexing, mutation, nested lists
+let empty = [];
+let nums = [10, 20, 30];
+print(empty);
+print(nums);
+print(nums[0]);
+print(nums[2]);
+nums[1] = 99;
+print(nums[1]);
+print(nums);
+
+let nested = [[1, 2], [3, 4]];
+print(nested[1][0]);
+
+// Maps: literals, lookup, missing key -> nil, mutation
+let m = {"a": 1, "b": 2, 10: "ten"};
+print(m["a"]);
+print(m["b"]);
+print(m[10]);
+print(m["missing"]);
+m["c"] = 3;
+m["a"] = 42;
+print(m["a"]);
+print(m["c"]);
+
+// String UTF-8 indexing
+let s = "Привіт";
+print(s[0]);
+print(s[5]);
+
+// for..in over list
+let sum = 0;
+for (let v in nums) {
+    sum = sum + v;
+}
+print(sum);
+
+// for..in over UTF-8 string
+let rebuilt = "";
+for (let ch in "АБВ") {
+    rebuilt = rebuilt + ch + "-";
+}
+print(rebuilt);
