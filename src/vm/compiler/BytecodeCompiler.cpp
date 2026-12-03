@@ -5,6 +5,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <unordered_set>
 
 #include "../../frontend/lexer/Lexer.h"
 #include "../../frontend/parser/Parser.h"
@@ -18,6 +19,7 @@ class CompilerVisitor : public ASTVisitor
     Chunk *chunk;
     std::string compiler_filename;
     SymbolTable *globalSymbols;
+    std::unordered_set<std::string> *loadedModules = nullptr;
 
     struct Local
     {
@@ -187,6 +189,7 @@ class CompilerVisitor : public ASTVisitor
     {
         if (enc)
         {
+            this->loadedModules = enc->loadedModules;
             this->currentNamespace = enc->currentNamespace;
             this->useAliases = enc->useAliases;
         }
@@ -1273,6 +1276,12 @@ class CompilerVisitor : public ASTVisitor
             return;
         }
 
+        std::string canonicalPath = std::filesystem::weakly_canonical(path).string();
+        if (loadedModules && !loadedModules->insert(canonicalPath).second)
+        {
+            return;
+        }
+
         std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 
         Lexer lexer(source);
@@ -1345,7 +1354,9 @@ ObjFunction *Compiler::compile(ASTNode *ast, SymbolTable *globals)
     script->chunk = new Chunk();
     script->filename = currentFilename;
 
+    std::unordered_set<std::string> loadedModules;
     CompilerVisitor visitor(script->chunk, currentFilename, globals);
+    visitor.loadedModules = &loadedModules;
     ast->accept(&visitor);
 
     visitor.emitBytes(static_cast<uint8_t>(OpCode::OP_NIL), static_cast<uint8_t>(OpCode::OP_RETURN));
