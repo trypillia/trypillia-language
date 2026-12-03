@@ -1,0 +1,66 @@
+// 1. Classic counter (closed upvalue surviving function return)
+fn makeCounter(start) {
+    let count = start;
+    return fn() {
+        count = count + 1;
+        return count;
+    };
+}
+
+let c1 = makeCounter(0);
+let c2 = makeCounter(10);
+print(c1());
+print(c1());
+print(c2());
+print(c1());
+print(c2());
+
+// 2. Two sibling closures sharing one upvalue + live open upvalue mutation
+fn makePair() {
+    let x = 100;
+    let get = fn() { return x; };
+    let add = fn(d) { x = x + d; return x; };
+    print(get());
+    x = 105;
+    print(get());
+    print(add(5));
+    print(x);
+    return add;
+}
+let p = makePair();
+print(p(10));
+print(p(20));
+
+// 3. Multi-level nested closure (local + enclosing upvalue)
+fn curry3(a) {
+    return fn(b) {
+        return fn(c) {
+            return a * 100 + b * 10 + c;
+        };
+    };
+}
+print(curry3(1)(2)(3));
+print(curry3(4)(5)(6));
+
+// 4. Loop-scoped upvalue closing (each iteration captures distinct local)
+let f0 = nil;
+let f1 = nil;
+let f2 = nil;
+for (let i = 0; i < 3; i = i + 1) {
+    let captured = i * 10;
+    if (i == 0) f0 = fn() { return captured; };
+    if (i == 1) f1 = fn() { return captured; };
+    if (i == 2) f2 = fn() { return captured; };
+}
+print(f0());
+print(f1());
+print(f2());
+
+// 5. Block-scoped closure at top level
+let topFn = nil;
+{
+    let msg = "hello";
+    topFn = fn(who) { return msg + ", " + who + "!"; };
+    msg = "hi";
+}
+print(topFn("AOT"));

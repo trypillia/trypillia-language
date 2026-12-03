@@ -1,0 +1,13 @@
+let x = 1;
+let i = 0;
+while (i < 30) {
+    x = x * 1000000000000;
+    i = i + 1;
+}
+print(x > 1000000);
+print(x == x);
+print(x == x * 2);
+print(x - x != x - x);
+print(-x < x);
+let y = -x;
+print(y < 0);

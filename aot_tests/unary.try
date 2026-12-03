@@ -1,0 +1,13 @@
+let a = 5;
+let b = -a;
+print(b);
+print(-b);
+print(- -a);
+print(!true);
+print(!false);
+print(!nil);
+print(!0);
+print(!5);
+print(~0);
+print(~5);
+print(~-1);

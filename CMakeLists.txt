@@ -6,9 +6,51 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include_directories(include)
 
+# =============================================================
+# Source layout
+#
+# trypillia_core   — common VM, frontend, JIT runtime, serializer.
+#                    Built as a STATIC lib so it can be linked into
+#                    both the trypillia CLI binary and the
+#                    trypillia-test runner. Does NOT include the
+#                    AOT encoder, ELF writer, AOT main, or the
+#                    Bridge.cpp helpers — those go in trypillia_rt.
+#
+# trypillia_rt     — minimal runtime for AOT-produced binaries:
+#                    jit_*_helper (Bridge.cpp), AOTMain.cpp, the
+#                    GC stub used by those helpers. Linked into
+#                    the trypillia CLI (so the JIT path still
+#                    resolves the symbols) and into AOT binaries
+#                    (so they don't need to drag the rest of the
+#                    VM in).
+#
+# trypillia_aot    — AOT-only code: IR, IRLowering, x64 encoder,
+#                    object/ELF writer, Linker wrapper. Not linked
+#                    into the CLI binary, but the CLI uses it
+#                    implicitly when build --aot is invoked (the
+#                    CLI binary is built with --whole-archive to
+#                    pull in AOTMain's constructor and any other
+#                    symbols needed at startup).
+# =============================================================
+
+# --- trypillia_core ---
+
 file(GLOB_RECURSE CORE_SOURCES "src/*.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/test_runner_main.cpp")
+# Bridge.cpp moves to trypillia_rt (so AOT binaries don't need the
+# rest of the VM).
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/jit/Bridge.cpp")
+# AOT sources move to trypillia_aot.
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTMain.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTRuntime.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTModule.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/IRLowering.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/Linker.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTTrampoline.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/Encoder.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/X64ObjectBackend.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/object/ElfWriter.cpp")
 
 include(FetchContent)
 FetchContent_Declare(
@@ -26,7 +68,8 @@ FetchContent_MakeAvailable(mbedtls)
 FetchContent_Declare(
   sljit
   GIT_REPOSITORY https://github.com/zherczeg/sljit.git
-  GIT_TAG        master
+  # Pinned: building against a moving `master` made builds non-reproducible.
+  GIT_TAG        23d64b71b8f5fa51d774a01459770f7e1b68d371
 )
 FetchContent_GetProperties(sljit)
 if(NOT sljit_POPULATED)
@@ -48,11 +91,72 @@ pkg_check_modules(FFI REQUIRED libffi)
 target_link_libraries(trypillia_core PUBLIC ${CMAKE_DL_LIBS} ${FFI_LIBRARIES})
 target_include_directories(trypillia_core PUBLIC ${FFI_INCLUDE_DIRS})
 
+# --- trypillia_rt (Bridge.cpp + AOTMain.cpp) ---
+
+add_library(trypillia_rt STATIC
+    src/vm/jit/Bridge.cpp
+    src/vm/aot/AOTMain.cpp
+    src/vm/aot/AOTRuntime.cpp
+)
+target_include_directories(trypillia_rt PUBLIC include)
+
+# The runtime depends on the core VM (for `VM` in AOTMain and the
+# helpers). We link PUBLIC so that anything linking trypillia_rt
+# also gets the transitive dependency chain.
+target_link_libraries(trypillia_rt PUBLIC trypillia_core)
+
+# --- trypillia_aot (AOT-only code) ---
+
+add_library(trypillia_aot STATIC
+    src/vm/aot/AOTModule.cpp
+    src/vm/aot/IRLowering.cpp
+    src/vm/aot/Linker.cpp
+    src/vm/aot/AOTTrampoline.cpp
+    src/vm/aot/x64/Encoder.cpp
+    src/vm/aot/x64/X64ObjectBackend.cpp
+    src/vm/aot/object/ElfWriter.cpp
+)
+target_include_directories(trypillia_aot PUBLIC include)
+target_link_libraries(trypillia_aot PUBLIC trypillia_rt trypillia_core)
+
+# --- CLI binaries ---
+
+# The AOTMain/AOTModule/Linker symbols must be present in the final binary even
+# though nothing references them directly, so trypillia_aot is linked as a whole
+# archive. The flag spelling is linker specific, so pick it per platform
+# (GNU-style `-Wl,--whole-archive` is not understood by Apple's ld or MSVC).
+function(trypillia_link_whole_aot target)
+    if(MSVC)
+        target_link_libraries(${target} PRIVATE
+            "/WHOLEARCHIVE:$<TARGET_FILE:trypillia_aot>" trypillia_aot trypillia_core trypillia_rt)
+    elseif(APPLE)
+        target_link_libraries(${target} PRIVATE
+            "-Wl,-force_load,$<TARGET_FILE:trypillia_aot>" trypillia_aot trypillia_core trypillia_rt)
+    else()
+        target_link_libraries(${target} PRIVATE
+            -Wl,--whole-archive trypillia_aot -Wl,--no-whole-archive
+            trypillia_core
+            trypillia_rt)
+    endif()
+endfunction()
+
 add_executable(trypillia src/main.cpp)
-target_link_libraries(trypillia trypillia_core)
+trypillia_link_whole_aot(trypillia)
 
 add_executable(trypillia-test src/test_runner_main.cpp)
-target_link_libraries(trypillia-test trypillia_core)
+trypillia_link_whole_aot(trypillia-test)
+
+# AOT differential tests: every program in aot_tests is run through the
+# interpreter and through `build --aot`; stdout and exit code must match.
+# AOT output is x86-64 ELF, so these only run on x86-64 Linux.
+enable_testing()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    add_test(NAME trypillia_unit COMMAND trypillia-test tests
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME trypillia_aot_differential
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/run_aot_tests.sh
+                $<TARGET_FILE:trypillia> $<TARGET_FILE:trypillia_rt>)
+endif()
 
 # Explicitly link atomic for 32-bit ARM (like Android/Termux armv7)
 include(CheckLibraryExists)
@@ -77,4 +181,3 @@ if(MSVC)
     target_compile_options(trypillia_core PRIVATE /wd4244 /wd4267)
     target_compile_definitions(trypillia_core PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
-

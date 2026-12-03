@@ -1,0 +1,17 @@
+// Built-in String methods
+let s = "  hello world  ";
+print(s.trim().toUpper());
+print("a,b,c".split(",").join("-"));
+print("Привіт".length());
+
+// Built-in List methods including higher-order AOT closures!
+let nums = [1, 2, 3, 4, 5];
+nums.push(6);
+print(nums.length());
+
+let factor = 10;
+let scaled = nums.map(fn(x) { return x * factor; });
+print(scaled);
+
+let evens = nums.filter(fn(x) { return x % 2 == 0; });
+print(evens);

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Differential tests for `trypillia build --aot`.
+#
+#   aot_tests/run_aot_tests.sh <path/to/trypillia> [path/to/libtrypillia_rt.a]
+#
+# For every aot_tests/*.try program:
+#   * reject_*.try   must be REFUSED by `build --aot` (non-zero exit, no binary).
+#   * everything else is run through the interpreter and through an AOT-built
+#     binary. stdout, exit code and the "Panic:" line (if any) must be identical.
+#
+# The interpreter is the oracle. An AOT build that "succeeds" but behaves
+# differently is exactly the class of bug this suite exists to catch.
+
+set -u
+
+TRY="${1:?usage: $0 <trypillia> [libtrypillia_rt.a]}"
+RT="${2:-}"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TRY="$(cd "$(dirname "$TRY")" && pwd)/$(basename "$TRY")"
+if [ -n "$RT" ]; then
+    export TRYPILLIA_RT_PATH="$(cd "$(dirname "$RT")" && pwd)/$(basename "$RT")"
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+pass=0
+fail=0
+failures=()
+
+note_fail() {
+    fail=$((fail + 1))
+    failures+=("$1")
+    echo "FAIL  $1"
+    shift
+    for line in "$@"; do echo "      $line"; done
+}
+
+for src in "$DIR"/*.try; do
+    name="$(basename "$src" .try)"
+    bin="$WORK/$name.bin"
+
+    if [[ "$name" == reject_* ]]; then
+        if "$TRY" build --aot "$src" "$bin" >"$WORK/$name.build" 2>&1; then
+            note_fail "$name" "expected build --aot to be refused, but it succeeded"
+        elif [ -e "$bin" ]; then
+            note_fail "$name" "build was refused but left a binary behind"
+        else
+            pass=$((pass + 1))
+            echo "ok    $name (rejected)"
+        fi
+        continue
+    fi
+
+    timeout 30 "$TRY" "$src" >"$WORK/$name.exp.out" 2>"$WORK/$name.exp.err"
+    exp_rc=$?
+
+    # The interpreter exits 0 even after a parse error (it runs the statements
+    # before the error), which would make a broken test program look green.
+    if grep -q 'Error while parsing' "$WORK/$name.exp.err"; then
+        note_fail "$name" "test program is invalid for the interpreter:" "$(grep -m1 'Error while parsing' "$WORK/$name.exp.err")"
+        continue
+    fi
+
+    if ! "$TRY" build --aot "$src" "$bin" >"$WORK/$name.build" 2>&1; then
+        note_fail "$name" "build --aot failed:" "$(tail -3 "$WORK/$name.build" | tr '\n' ' ')"
+        continue
+    fi
+
+    timeout 30 "$bin" >"$WORK/$name.got.out" 2>"$WORK/$name.got.err"
+    got_rc=$?
+
+    problems=()
+    if ! cmp -s "$WORK/$name.exp.out" "$WORK/$name.got.out"; then
+        problems+=("stdout differs:")
+        problems+=("  expected: $(head -c 300 "$WORK/$name.exp.out" | tr '\n' '|')")
+        problems+=("  got:      $(head -c 300 "$WORK/$name.got.out" | tr '\n' '|')")
+    fi
+    if [ "$exp_rc" != "$got_rc" ]; then
+        problems+=("exit code: expected $exp_rc, got $got_rc")
+    fi
+    exp_panic="$(grep -m1 '^Panic:' "$WORK/$name.exp.err" || true)"
+    got_panic="$(grep -m1 '^Panic:' "$WORK/$name.got.err" || true)"
+    if [ "$exp_panic" != "$got_panic" ]; then
+        problems+=("panic message: expected '$exp_panic', got '$got_panic'")
+    fi
+
+    if [ ${#problems[@]} -eq 0 ]; then
+        pass=$((pass + 1))
+        echo "ok    $name"
+    else
+        note_fail "$name" "${problems[@]}"
+    fi
+done
+
+echo
+echo "AOT differential tests: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

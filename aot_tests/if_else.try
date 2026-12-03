@@ -1,0 +1,8 @@
+let x = 5;
+if (x > 3) { print(1); } else { print(2); }
+if (x < 3) { print(3); } else { print(4); }
+if (x == 5) { print(5); }
+if (x != 5) { print(6); }
+if (x > 10) { print(7); } else if (x > 4) { print(8); } else { print(9); }
+if (x > 10) { print(10); } else if (x > 6) { print(11); } else { print(12); }
+if (true) { if (false) { print(13); } else { print(14); } }

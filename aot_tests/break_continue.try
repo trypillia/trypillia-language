@@ -1,0 +1,13 @@
+let s = 0;
+for (let i = 0; i < 20; i = i + 1) {
+    if (i == 3) continue;
+    if (i == 8) break;
+    s = s + i;
+}
+print(s);
+let n = 0;
+while (true) {
+    n = n + 1;
+    if (n > 5) break;
+}
+print(n);

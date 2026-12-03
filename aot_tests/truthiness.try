@@ -1,0 +1,9 @@
+if (0) { print(10); } else { print(11); }
+if (1) { print(20); } else { print(21); }
+if (-1) { print(30); } else { print(31); }
+if (nil) { print(40); } else { print(41); }
+if (false) { print(50); } else { print(51); }
+if (true) { print(60); } else { print(61); }
+if (!0) { print(70); } else { print(71); }
+if (!nil) { print(80); } else { print(81); }
+if (0 / 0) { print(90); } else { print(91); }

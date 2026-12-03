@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include <csignal>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,8 @@ static void getSourceLocation(VM *vm, std::string &filename, int &line)
         return;
     auto &frame = vm->frames.back();
     auto func = frame.closure->function;
+    if (!func || !func->chunk)
+        return;
     filename = func->filename;
     auto ip = frame.ip;
     auto codeStart = func->chunk->code.data();
@@ -262,26 +265,42 @@ static VMValue assertThrowsNative(int argCount, VMValue *args)
 
     auto savedStackTop = vm->stackTop;
     auto savedFrameCount = vm->frames.size();
+    auto savedJitClosure = vm->jitClosure;
+    jmp_buf savedCatchBuf;
+    bool savedCatchEnabled = vm->catchJumpEnabled;
+    if (savedCatchEnabled)
+        std::memcpy(savedCatchBuf, vm->catchJmpBuf, sizeof(jmp_buf));
 
     if (setjmp(vm->catchJmpBuf) == 0)
     {
         vm->catchJumpEnabled = true;
         vm->suppressRuntimeErrors = true;
 
-        vm->push(fn);
+        InterpretResult result = InterpretResult::INTERPRET_OK;
+        if (!closure->function->chunk && closure->function->jitAddr && vm->aotCallClosureFn)
+        {
+            vm->callClosure(fn, 0, nullptr);
+        }
+        else
+        {
+            vm->push(fn);
 
-        CallFrame frame;
-        frame.closure = closure;
-        frame.ip = closure->function->chunk->code.data();
-        frame.stackStart = static_cast<int>((vm->stackTop - vm->stack) - 1);
-        vm->frames.push_back(frame);
+            CallFrame frame;
+            frame.closure = closure;
+            frame.ip = closure->function->chunk->code.data();
+            frame.stackStart = static_cast<int>((vm->stackTop - vm->stack) - 1);
+            vm->frames.push_back(frame);
 
-        InterpretResult result = vm->run(savedFrameCount);
+            result = vm->run(savedFrameCount);
+        }
 
-        vm->catchJumpEnabled = false;
+        vm->catchJumpEnabled = savedCatchEnabled;
+        if (savedCatchEnabled)
+            std::memcpy(vm->catchJmpBuf, savedCatchBuf, sizeof(jmp_buf));
         vm->suppressRuntimeErrors = false;
         vm->stackTop = savedStackTop;
         vm->frames.resize(savedFrameCount);
+        vm->jitClosure = savedJitClosure;
 
         if (result == InterpretResult::INTERPRET_OK)
         {
@@ -303,10 +322,13 @@ static VMValue assertThrowsNative(int argCount, VMValue *args)
     }
     else
     {
-        vm->catchJumpEnabled = false;
+        vm->catchJumpEnabled = savedCatchEnabled;
+        if (savedCatchEnabled)
+            std::memcpy(vm->catchJmpBuf, savedCatchBuf, sizeof(jmp_buf));
         vm->suppressRuntimeErrors = false;
         vm->stackTop = savedStackTop;
         vm->frames.resize(savedFrameCount);
+        vm->jitClosure = savedJitClosure;
     }
 
     return nullptr;
@@ -488,20 +510,29 @@ static VMValue itNative(int argCount, VMValue *args)
 
     auto savedStackTop = vm->stackTop;
     auto savedFrameCount = vm->frames.size();
+    auto savedJitClosure = vm->jitClosure;
     bool passed = true;
 
     if (setjmp(vm->catchJmpBuf) == 0)
     {
         vm->catchJumpEnabled = true;
 
-        vm->push(fn);
-        CallFrame frame;
-        frame.closure = closure;
-        frame.ip = closure->function->chunk->code.data();
-        frame.stackStart = static_cast<int>((vm->stackTop - vm->stack) - 1);
-        vm->frames.push_back(frame);
+        InterpretResult result = InterpretResult::INTERPRET_OK;
+        if (!closure->function->chunk && closure->function->jitAddr && vm->aotCallClosureFn)
+        {
+            vm->callClosure(fn, 0, nullptr);
+        }
+        else
+        {
+            vm->push(fn);
+            CallFrame frame;
+            frame.closure = closure;
+            frame.ip = closure->function->chunk->code.data();
+            frame.stackStart = static_cast<int>((vm->stackTop - vm->stack) - 1);
+            vm->frames.push_back(frame);
 
-        InterpretResult result = vm->run(savedFrameCount);
+            result = vm->run(savedFrameCount);
+        }
         vm->catchJumpEnabled = false;
 
         if (result != InterpretResult::INTERPRET_OK)
@@ -517,6 +548,7 @@ static VMValue itNative(int argCount, VMValue *args)
 
     vm->stackTop = savedStackTop;
     vm->frames.resize(savedFrameCount);
+    vm->jitClosure = savedJitClosure;
 
     runCallbacks(vm, "__test_afterEach");
 
@@ -582,20 +614,29 @@ static VMValue fitNative(int argCount, VMValue *args)
 
     auto savedStackTop = vm->stackTop;
     auto savedFrameCount = vm->frames.size();
+    auto savedJitClosure = vm->jitClosure;
     bool passed = true;
 
     if (setjmp(vm->catchJmpBuf) == 0)
     {
         vm->catchJumpEnabled = true;
 
-        vm->push(fn);
-        CallFrame frame;
-        frame.closure = closure;
-        frame.ip = closure->function->chunk->code.data();
-        frame.stackStart = static_cast<int>((vm->stackTop - vm->stack) - 1);
-        vm->frames.push_back(frame);
+        InterpretResult result = InterpretResult::INTERPRET_OK;
+        if (!closure->function->chunk && closure->function->jitAddr && vm->aotCallClosureFn)
+        {
+            vm->callClosure(fn, 0, nullptr);
+        }
+        else
+        {
+            vm->push(fn);
+            CallFrame frame;
+            frame.closure = closure;
+            frame.ip = closure->function->chunk->code.data();
+            frame.stackStart = static_cast<int>((vm->stackTop - vm->stack) - 1);
+            vm->frames.push_back(frame);
 
-        InterpretResult result = vm->run(savedFrameCount);
+            result = vm->run(savedFrameCount);
+        }
         vm->catchJumpEnabled = false;
 
         if (result != InterpretResult::INTERPRET_OK)
@@ -611,6 +652,7 @@ static VMValue fitNative(int argCount, VMValue *args)
 
     vm->stackTop = savedStackTop;
     vm->frames.resize(savedFrameCount);
+    vm->jitClosure = savedJitClosure;
 
     runCallbacks(vm, "__test_afterEach");
 
