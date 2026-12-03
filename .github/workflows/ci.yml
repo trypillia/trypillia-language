@@ -1,0 +1,36 @@
+name: CI
+
+# Runs on every push and pull request (the release workflow only runs on tags,
+# so before this file existed nothing tested branch code automatically).
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-x86_64:
+    name: Build + tests (Linux x86-64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libffi-dev
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      # trypillia_unit      : the language test-suite (tests/*.try)
+      # trypillia_aot_differential : every aot_tests/*.try must behave exactly
+      #                       like the interpreter when built with `build --aot`
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: AOT fuzz (random programs, interpreter vs --aot)
+        run: python3 aot_tests/fuzz_aot.py build/trypillia build/libtrypillia_rt.a 150 ${{ github.run_number }}
