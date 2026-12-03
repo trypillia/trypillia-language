@@ -42,7 +42,8 @@ std::string ModuleLoader::resolvePath(const std::string &filename, const std::st
     return path;
 }
 
-ModuleLoadResult ModuleLoader::load(const std::string &filename, const std::string &currentFile)
+ModuleLoadResult ModuleLoader::load(const std::string &filename, const std::string &currentFile,
+                                    std::unordered_set<std::string> &loadedModules)
 {
     ModuleLoadResult result;
     std::string path = resolvePath(filename, currentFile);

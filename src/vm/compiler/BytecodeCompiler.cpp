@@ -1244,16 +1244,9 @@ class CompilerVisitor : public ASTVisitor
     }
     void loadModuleFile(const std::string &filename)
     {
-        ModuleLoader loader;
-        if (loadedModules)
-        {
-            loader.loadedModules = *loadedModules;
-        }
-        ModuleLoadResult result = loader.load(filename, compiler_filename);
-        if (loadedModules)
-        {
-            *loadedModules = loader.loadedModules;
-        }
+        std::unordered_set<std::string> localModules;
+        auto &modules = loadedModules ? *loadedModules : localModules;
+        ModuleLoadResult result = ModuleLoader().load(filename, compiler_filename, modules);
         if (!result.ok)
         {
             if (!result.error.empty())

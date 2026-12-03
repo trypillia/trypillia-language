@@ -19,13 +19,12 @@ struct ModuleLoadResult
 class ModuleLoader
 {
   public:
-    std::unordered_set<std::string> loadedModules;
-
-    ModuleLoadResult load(const std::string &filename, const std::string &currentFile);
+    ModuleLoadResult load(const std::string &filename, const std::string &currentFile,
+                          std::unordered_set<std::string> &loadedModules);
+    static std::string resolvePath(const std::string &filename, const std::string &currentFile);
 
   private:
     static std::string stripQuotes(const std::string &filename);
-    static std::string resolvePath(const std::string &filename, const std::string &currentFile);
 };
 
 #endif // MODULE_LOADER_H

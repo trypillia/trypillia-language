@@ -518,16 +518,9 @@ class SemanticVisitor : public ASTVisitor
 
     void loadModuleFile(const std::string &filename)
     {
-        ModuleLoader loader;
-        if (loadedModules)
-        {
-            loader.loadedModules = *loadedModules;
-        }
-        ModuleLoadResult result = loader.load(filename, currentFilename);
-        if (loadedModules)
-        {
-            *loadedModules = loader.loadedModules;
-        }
+        std::unordered_set<std::string> localModules;
+        auto &modules = loadedModules ? *loadedModules : localModules;
+        ModuleLoadResult result = ModuleLoader().load(filename, currentFilename, modules);
         if (!result.ok || result.alreadyLoaded || !result.ast)
         {
             return;
