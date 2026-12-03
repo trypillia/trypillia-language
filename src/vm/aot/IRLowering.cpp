@@ -874,32 +874,92 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_BUILD_LIST): {
-            outError = "unsupported construct for --aot (Phase 1): list literal is not supported "
-                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
-                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
-                       "full language support.";
-            return false;
+            uint8_t count = c->code[++i];
+            if (sp < count)
+            {
+                outError = "stack underflow at OP_BUILD_LIST";
+                return false;
+            }
+            int first = sp - count;
+            if (first >= 256)
+            {
+                outError = "stack overflow at OP_BUILD_LIST";
+                return false;
+            }
+            IRInstr ins;
+            ins.op = IROp::BuildList;
+            ins.dst = first;
+            ins.src1 = first;
+            ins.argc = count;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            sp = first + 1;
+            typeStack[first] = InferredType::OBJECT;
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_BUILD_MAP): {
-            outError = "unsupported construct for --aot (Phase 1): map literal is not supported "
-                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
-                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
-                       "full language support.";
-            return false;
+            uint8_t count = c->code[++i];
+            if (sp < static_cast<int>(count) * 2)
+            {
+                outError = "stack underflow at OP_BUILD_MAP";
+                return false;
+            }
+            int first = sp - static_cast<int>(count) * 2;
+            if (first >= 256)
+            {
+                outError = "stack overflow at OP_BUILD_MAP";
+                return false;
+            }
+            IRInstr ins;
+            ins.op = IROp::BuildMap;
+            ins.dst = first;
+            ins.src1 = first;
+            ins.argc = count;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            sp = first + 1;
+            typeStack[first] = InferredType::OBJECT;
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_INDEX_GET): {
-            outError = "unsupported construct for --aot (Phase 1): index read is not supported "
-                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
-                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
-                       "full language support.";
-            return false;
+            if (sp < 2)
+            {
+                outError = "stack underflow at OP_INDEX_GET";
+                return false;
+            }
+            emit(IROp::IndexGet, sp - 2, sp - 2, sp - 1, i);
+            typeStack[sp - 2] = InferredType::UNKNOWN;
+            sp--;
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_INDEX_SET): {
-            outError = "unsupported construct for --aot (Phase 1): index write is not supported "
-                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
-                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
-                       "full language support.";
-            return false;
+            if (sp < 3)
+            {
+                outError = "stack underflow at OP_INDEX_SET";
+                return false;
+            }
+            IRInstr ins;
+            ins.op = IROp::IndexSet;
+            ins.dst = sp - 3;
+            ins.src1 = sp - 3;
+            ins.src2 = sp - 2;
+            ins.src3 = sp - 1;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            typeStack[sp - 3] = typeStack[sp - 1];
+            sp -= 2;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_ITER_HAS_NEXT): {
+            if (sp < 2)
+            {
+                outError = "stack underflow at OP_ITER_HAS_NEXT";
+                return false;
+            }
+            emit(IROp::IterHasNext, sp - 2, sp - 2, sp - 1, i);
+            typeStack[sp - 2] = InferredType::BOOL;
+            sp--;
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_JUMP_IF_FALSE): {
             uint16_t offset = (c->code[i + 1] << 8) | c->code[i + 2];

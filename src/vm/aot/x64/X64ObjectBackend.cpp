@@ -219,6 +219,30 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             emitCallRuntimeSym("aot_close_upvalues_helper");
             break;
         }
+        case IROp::BuildList:
+        case IROp::BuildMap: {
+            enc.leaRM(Reg::RDI, Reg::R12, slotOff(ins.src1));
+            enc.movRI32(Reg::RSI, ins.argc);
+            emitCallRuntimeSym(ins.op == IROp::BuildList ? "aot_build_list_helper" : "aot_build_map_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::IndexGet:
+        case IROp::IterHasNext: {
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            emitCallRuntimeSym(ins.op == IROp::IndexGet ? "aot_index_get_helper" : "aot_iter_has_next_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::IndexSet: {
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            enc.movsdRM(XReg::XMM2, Reg::R12, slotOff(ins.src3));
+            emitCallRuntimeSym("aot_index_set_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
 
         case IROp::ConstNum: {
             // args[dst*8] = raw 64-bit pattern (a number, or a boxed

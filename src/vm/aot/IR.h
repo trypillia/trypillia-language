@@ -74,6 +74,12 @@ enum class IROp : uint8_t
     SetUpvalue,   // upvalues[slot] = src1
     CloseUpvalue, // close open upvalues at slot >= ins.slot
 
+    BuildList,    // dst = list(slots[src1 .. src1+argc-1])
+    BuildMap,     // dst = map(slots[src1 .. src1+2*argc-1])
+    IndexGet,     // dst = src1[src2]
+    IndexSet,     // dst = (src1[src2] = src3)
+    IterHasNext,  // dst = iter_has_next(src1, src2)
+
     // Store the address of a local variable (base + offset) into a slot.
     // Used for building upvalue data buffers for closures.
     // dst = slot to store the address

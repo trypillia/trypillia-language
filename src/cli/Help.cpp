@@ -63,8 +63,8 @@ USAGE:
 OPTIONS:
     --aot                    Compile to native x86-64 machine code instead of
                              embedding bytecode (Linux x86-64 only, experimental).
-                             Supports numbers, booleans, nil, strings, functions and closures:
-                             no lists, maps or classes yet.
+                             Supports numbers, booleans, nil, strings, lists, maps,
+                             functions and closures (no classes yet).
                              Unsupported programs are rejected at build time.
                              Needs libtrypillia_rt.a next to the binary or in
                              $TRYPILLIA_RT_PATH.
