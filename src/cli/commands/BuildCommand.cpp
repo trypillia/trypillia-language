@@ -123,8 +123,7 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
         if (!trypillia::aot::AOTModule::compileToExecutable(function, outputFile, opt, err))
         {
             std::cerr << "AOT compilation failed: " << err << std::endl;
-            std::cerr << "Hint: --aot supports numbers, booleans, nil, strings, lists, maps, functions and closures (no classes yet). For full language "
-                         "support, omit --aot to get the legacy self-contained bytecode build."
+            std::cerr << "Hint: --aot is experimental on Linux x86-64. Omit --aot to get the legacy self-contained bytecode build."
                       << std::endl;
             return 1;
         }

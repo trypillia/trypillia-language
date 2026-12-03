@@ -183,9 +183,10 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         case IROp::MakeClosure: {
             // aot_make_closure_with_upvalues_helper(vm, fn_ptr, name, meta, frame_args, upval_desc)
             uint64_t upvalCount = ins.upvalDesc.size() / 2;
+            uint64_t accessMod = static_cast<uint64_t>(ins.slot >= 0 ? (ins.slot & 0xFF) : 0);
             uint64_t meta = (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(ins.immI)))) |
                             (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(ins.argc))) << 16) |
-                            (upvalCount << 32);
+                            ((upvalCount & 0xFFFFu) << 32) | (accessMod << 48);
             enc.movRR(Reg::RDI, Reg::R13);
             enc.leaRipSymbol(Reg::RSI, ins.symbol);
             rodataLEA(Reg::RDX, ins.strArg);
@@ -240,6 +241,60 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
             enc.movsdRM(XReg::XMM2, Reg::R12, slotOff(ins.src3));
             emitCallRuntimeSym("aot_index_set_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::CreateClass: {
+            rodataLEA(Reg::RDI, ins.strArg);
+            enc.movRI32(Reg::RSI, ins.immI);
+            emitCallRuntimeSym("aot_create_class_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::Inherit:
+        case IROp::Mixin: {
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            emitCallRuntimeSym(ins.op == IROp::Inherit ? "aot_inherit_helper" : "aot_mixin_helper");
+            break;
+        }
+        case IROp::FieldModifier: {
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            rodataLEA(Reg::RDI, ins.strArg);
+            enc.movRI32(Reg::RSI, ins.immI);
+            emitCallRuntimeSym("aot_field_modifier_helper");
+            break;
+        }
+        case IROp::BindMethod: {
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            rodataLEA(Reg::RDI, ins.strArg);
+            enc.movRI32(Reg::RSI, ins.immI);
+            emitCallRuntimeSym("aot_bind_method_helper");
+            break;
+        }
+        case IROp::PropertyGet: {
+            enc.movRR(Reg::RDI, Reg::R13);
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            rodataLEA(Reg::RSI, ins.strArg);
+            emitCallRuntimeSym("aot_property_get_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::PropertySet: {
+            enc.movRR(Reg::RDI, Reg::R13);
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            rodataLEA(Reg::RSI, ins.strArg);
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            emitCallRuntimeSym("aot_property_set_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::GetSuper: {
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            rodataLEA(Reg::RDI, ins.strArg);
+            emitCallRuntimeSym("aot_get_super_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
         }

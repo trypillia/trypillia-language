@@ -866,6 +866,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             ins.strArg = child->name;
             ins.immI = child->arity;
             ins.argc = child->maxArity;
+            ins.slot = static_cast<int>(child->accessModifier);
             ins.upvalDesc = std::move(upvalDesc);
             ins.sourceBytecodeOffset = i;
             out.code.push_back(ins);
@@ -958,6 +959,145 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             }
             emit(IROp::IterHasNext, sp - 2, sp - 2, sp - 1, i);
             typeStack[sp - 2] = InferredType::BOOL;
+            sp--;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_CLASS):
+        case static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS): {
+            uint8_t nameIdx = c->code[++i];
+            if (sp >= 256)
+            {
+                outError = "stack overflow at OP_CLASS";
+                return false;
+            }
+            const std::string &name = c->constants[nameIdx].asString()->flatten();
+            IRInstr ins;
+            ins.op = IROp::CreateClass;
+            ins.dst = sp;
+            ins.strArg = name;
+            ins.immI = (op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS)) ? 1 : 0;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            typeStack[sp] = InferredType::OBJECT;
+            sp++;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_INHERIT): {
+            if (sp < 2)
+            {
+                outError = "stack underflow at OP_INHERIT";
+                return false;
+            }
+            emit(IROp::Inherit, -1, sp - 2, sp - 1, i);
+            sp -= 2;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_MIXIN): {
+            if (sp < 2)
+            {
+                outError = "stack underflow at OP_MIXIN";
+                return false;
+            }
+            emit(IROp::Mixin, -1, sp - 2, sp - 1, i);
+            sp -= 2;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER): {
+            uint8_t nameIdx = c->code[++i];
+            uint8_t mod = c->code[++i];
+            if (sp < 1)
+            {
+                outError = "stack underflow at OP_FIELD_MODIFIER";
+                return false;
+            }
+            const std::string &name = c->constants[nameIdx].asString()->flatten();
+            IRInstr ins;
+            ins.op = IROp::FieldModifier;
+            ins.src1 = sp - 1;
+            ins.strArg = name;
+            ins.immI = mod;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_METHOD):
+        case static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD):
+        case static_cast<uint8_t>(OpCode::OP_STATIC_METHOD): {
+            uint8_t nameIdx = c->code[++i];
+            if (sp < 2)
+            {
+                outError = "stack underflow at OP_METHOD";
+                return false;
+            }
+            const std::string &name = c->constants[nameIdx].asString()->flatten();
+            IRInstr ins;
+            ins.op = IROp::BindMethod;
+            ins.src1 = sp - 2;
+            ins.src2 = sp - 1;
+            ins.strArg = name;
+            ins.immI = (op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD))
+                           ? 1
+                           : ((op == static_cast<uint8_t>(OpCode::OP_STATIC_METHOD)) ? 2 : 0);
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            sp--;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_PROPERTY_GET): {
+            uint8_t nameIdx = c->code[++i];
+            if (sp < 1)
+            {
+                outError = "stack underflow at OP_PROPERTY_GET";
+                return false;
+            }
+            const std::string &name = c->constants[nameIdx].asString()->flatten();
+            IRInstr ins;
+            ins.op = IROp::PropertyGet;
+            ins.dst = sp - 1;
+            ins.src1 = sp - 1;
+            ins.strArg = name;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            typeStack[sp - 1] = InferredType::UNKNOWN;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_PROPERTY_SET): {
+            uint8_t nameIdx = c->code[++i];
+            if (sp < 2)
+            {
+                outError = "stack underflow at OP_PROPERTY_SET";
+                return false;
+            }
+            const std::string &name = c->constants[nameIdx].asString()->flatten();
+            IRInstr ins;
+            ins.op = IROp::PropertySet;
+            ins.dst = sp - 2;
+            ins.src1 = sp - 2;
+            ins.src2 = sp - 1;
+            ins.strArg = name;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            typeStack[sp - 2] = typeStack[sp - 1];
+            sp--;
+            break;
+        }
+        case static_cast<uint8_t>(OpCode::OP_GET_SUPER): {
+            uint8_t nameIdx = c->code[++i];
+            if (sp < 2)
+            {
+                outError = "stack underflow at OP_GET_SUPER";
+                return false;
+            }
+            const std::string &name = c->constants[nameIdx].asString()->flatten();
+            IRInstr ins;
+            ins.op = IROp::GetSuper;
+            ins.dst = sp - 2;
+            ins.src1 = sp - 2;
+            ins.src2 = sp - 1;
+            ins.strArg = name;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            typeStack[sp - 2] = InferredType::OBJECT;
             sp--;
             break;
         }

@@ -80,6 +80,15 @@ enum class IROp : uint8_t
     IndexSet,     // dst = (src1[src2] = src3)
     IterHasNext,  // dst = iter_has_next(src1, src2)
 
+    CreateClass,   // dst = class(strArg, isAbstract=immI)
+    Inherit,       // inherit(subclass=src1, superclass=src2)
+    Mixin,         // mixin(target=src1, mixin=src2)
+    FieldModifier, // set field modifier(class=src1, name=strArg, mod=immI)
+    BindMethod,    // bind method(class=src1, method=src2, name=strArg, kind=immI)
+    PropertyGet,   // dst = get_prop(obj=src1, name=strArg)
+    PropertySet,   // dst = set_prop(obj=src1, name=strArg, val=src2)
+    GetSuper,      // dst = get_super(receiver=src1, superclass=src2, name=strArg)
+
     // Store the address of a local variable (base + offset) into a slot.
     // Used for building upvalue data buffers for closures.
     // dst = slot to store the address
