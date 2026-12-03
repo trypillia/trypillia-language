@@ -65,6 +65,12 @@ double toBits(const VMValue &v)
 
 [[noreturn]] void panic(const std::string &message)
 {
+    if (currentVM && currentVM->catchJumpEnabled)
+    {
+        g_aot_call_depth = 1;
+        currentVM->globals["__test_current_error"] = VMValue(new ObjString(message));
+        longjmp(currentVM->catchJmpBuf, 1);
+    }
     std::cout.flush();
     std::cerr << "\nPanic: " << message << "\n\n";
     std::cerr << "Traceback (most recent call last):\n  in <aot-compiled script>\n";

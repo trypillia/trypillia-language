@@ -94,6 +94,7 @@ extern "C" int trypillia_aot_main(int argc, char **argv)
     // top-level script this is unused, but the ABI requires the
     // slot to exist.
     g_entry_fn(&vm, args, 0, 0.0);
+    vm.drainMicrotasks();
     aot_close_upvalues_helper(args, 0);
     return 0;
 }
