@@ -99,8 +99,6 @@ extern "C" int aot_values_equal_helper(double a_bits, double b_bits)
         return a.asBool() == b.asBool() ? 1 : 0;
     if (a.isNil() && b.isNil())
         return 1;
-    if (a.isObj() && b.isObj())
-        return a.asObj() == b.asObj() ? 1 : 0;
     return 0;
 }
 
