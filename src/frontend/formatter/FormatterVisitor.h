@@ -69,6 +69,7 @@ class FormatterVisitor : public ASTVisitor
     void visit(StaticCallExpr *node) override;
     void visit(StaticSetExpr *node) override;
     void visit(LoadStmt *node) override;
+    void visit(ImportStmt *node) override;
     void visit(DictExpr *node) override;
     void visit(NamespaceStmt *node) override;
     void visit(UseStmt *node) override;
