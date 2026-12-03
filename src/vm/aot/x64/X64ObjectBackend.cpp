@@ -22,7 +22,9 @@ namespace trypillia::aot::x64
 // exactly the way the JIT does, so the AOT path is binary-compatible
 // with all jit_*_helper functions.
 //
-// Callee-saved: R12 = saved args_ptr, R13 = saved vm_ptr.
+// Callee-saved: R12 = saved args_ptr, R13 = saved vm_ptr (both pushed in
+// the prologue; one more 8-byte adjustment keeps rsp 16-byte aligned).
+// Generated code only uses RAX/RCX/RDX/RSI + XMM0-5 as scratch, never RBX/RBP.
 // Scratch XMM: XMM4..XMM7 (XMM0..XMM3 used as helper-call ABI
 // registers, so we keep our temporaries separate to avoid clobbering
 // across call sites).
@@ -55,20 +57,104 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
     Encoder enc;
 
     // ---- Prologue ----
-    //   push r12; push r13; mov r12, rsi; mov r13, rdi
+    //   push r12; push r13; sub rsp, 8; mov r12, rsi; mov r13, rdi
+    //
+    // At entry rsp = 16k+8 (the return address was just pushed). Two pushes
+    // bring it back to 16k+8, so the extra `sub rsp, 8` is what makes rsp a
+    // multiple of 16 at every `call` below, as the System V ABI requires
+    // (helpers use aligned SSE stores such as MOVAPS on their stack frames).
     enc.emitByte(0x41);
     enc.emitByte(0x54); // push r12
     enc.emitByte(0x41);
     enc.emitByte(0x55); // push r13
+    enc.subRspI8(8);
     enc.movRR(Reg::R12, Reg::RSI);
     enc.movRR(Reg::R13, Reg::RDI);
 
-    // We need an instrIndex -> codeOffset map. The IR's labels are
-    // bound to *instr indices* (labelTargetInstr), so we record
-    // the offset at the start of each instruction.
+    auto emitEpilogue = [&]() {
+        enc.addRspI8(8);
+        enc.emitByte(0x41);
+        enc.emitByte(0x5D); // pop r13
+        enc.emitByte(0x41);
+        enc.emitByte(0x5C); // pop r12
+        enc.ret();
+    };
+
+    // Labels: IR labels keep their ids; the backend allocates extra,
+    // function-local labels (slow paths, error stubs) above them.
     std::vector<size_t> instrOffsets(ir.code.size(), 0);
     std::unordered_map<int, size_t> labelToOffset;
-    std::vector<size_t> labelOffsetsById(ir.labelTargetInstr.size(), 0);
+    int nextLabel = static_cast<int>(ir.labelTargetInstr.size());
+    auto newLabel = [&]() { return nextLabel++; };
+    auto bindHere = [&](int label) { labelToOffset[label] = enc.currentOffset(); };
+
+    // Out-of-line runtime-error stubs, emitted after the function body.
+    struct ErrStub
+    {
+        int label;
+        int kind;
+    };
+    std::vector<ErrStub> errStubs;
+    auto errLabel = [&](int kind) {
+        for (auto &e : errStubs)
+            if (e.kind == kind)
+                return e.label;
+        int l = newLabel();
+        errStubs.push_back({l, kind});
+        return l;
+    };
+
+    auto loadRaw = [&](Reg r, int slot) { enc.movRMD(r, Reg::R12, slotOff(slot)); };
+    auto storeRaw = [&](int slot, Reg r) { enc.movMRD(Reg::R12, slotOff(slot), r); };
+
+    // Jump to `label` if the raw NaN-boxed value in `r` is NOT a number
+    // (i.e. all QNAN bits set). Clobbers RDX and RSI.
+    auto jumpIfNotNumber = [&](Reg r, int label) {
+        enc.movRR(Reg::RDX, r);
+        enc.movRI64(Reg::RSI, QNAN);
+        enc.andRR(Reg::RDX, Reg::RSI);
+        enc.cmpRR(Reg::RDX, Reg::RSI);
+        enc.jccLabel(4, label); // JE
+    };
+    // RAX = 0/1 -> NaN-boxed false/true, stored to `slot`.
+    auto storeBoxedBool = [&](int slot) {
+        enc.movRI64(Reg::RCX, QNAN | TAG_FALSE);
+        enc.addRR(Reg::RAX, Reg::RCX);
+        storeRaw(slot, Reg::RAX);
+    };
+    // RAX = (value in `slot` is falsy: false or nil) ? 0..1 : >1.  After this
+    // `CMP RAX, 1` + JBE/SETBE tests "is falsy" (VM semantics: only false and
+    // nil are falsy; 0 and "" are truthy).
+    auto computeFalsy = [&](int slot) {
+        loadRaw(Reg::RAX, slot);
+        enc.movRI64(Reg::RCX, QNAN | TAG_NIL);
+        enc.subRR(Reg::RAX, Reg::RCX); // nil -> 0, false -> 1
+        enc.cmpRI8(Reg::RAX, 1);
+    };
+    auto emitCallRuntimeSym = [&](const std::string &sym) { enc.callSymbol(sym); };
+
+    auto rodataLEA = [&](Reg64 reg, const std::string &name) {
+        auto &rod = out.rodata;
+        std::string sym;
+        for (auto &r : rod)
+        {
+            if (r.data.size() == name.size() + 1 && std::memcmp(r.data.data(), name.data(), name.size()) == 0)
+            {
+                sym = r.symbol;
+                break;
+            }
+        }
+        if (sym.empty())
+        {
+            RodataEntry e;
+            e.symbol = "trypillia_str_" + std::to_string(rod.size());
+            e.data.assign(name.begin(), name.end());
+            e.data.push_back(0);
+            rod.push_back(e);
+            sym = e.symbol;
+        }
+        enc.leaRipSymbol(reg, sym);
+    };
 
     // 1st pass: walk IR linearly, emit code, record offsets.
     for (size_t i = 0; i < ir.code.size(); ++i)
@@ -77,11 +163,7 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         for (size_t lid = 0; lid < ir.labelTargetInstr.size(); ++lid)
         {
             if (ir.labelTargetInstr[lid] == static_cast<int>(i) && labelToOffset.count(static_cast<int>(lid)) == 0)
-            {
-                size_t off = enc.currentOffset();
-                labelToOffset[static_cast<int>(lid)] = off;
-                labelOffsetsById[lid] = off;
-            }
+                labelToOffset[static_cast<int>(lid)] = enc.currentOffset();
         }
         instrOffsets[i] = enc.currentOffset();
 
@@ -92,15 +174,15 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             break;
 
         case IROp::StoreAddr: {
-            // Compute address of local variable: R12 + src1*8
-            // Store it to args[dst*8]
+            // args[dst] = &args[src1]
             enc.leaRM(Reg::RAX, Reg::R12, slotOff(ins.src1));
-            enc.movMR(Reg::R12, Reg::RAX);
+            storeRaw(ins.dst, Reg::RAX);
             break;
         }
 
         case IROp::ConstNum: {
-            // args[dst*8] = immD
+            // args[dst*8] = raw 64-bit pattern (a number, or a boxed
+            // bool/nil), written as two true 32-bit stores.
             uint64_t bits;
             std::memcpy(&bits, &ins.immD, sizeof(double));
             emitMovImm64ToMem(enc, Reg::R12, slotOff(ins.dst), bits);
@@ -117,482 +199,237 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         }
         case IROp::LoadLocal:
         case IROp::LoadArg:
-            // vreg is the slot; value is already at args[dst*8].
-            (void)ins;
+            (void)ins; // value already lives at args[dst*8]
             break;
 
         case IROp::Add: {
+            int slow = newLabel();
+            int done = newLabel();
+            loadRaw(Reg::RAX, ins.src1);
+            loadRaw(Reg::RCX, ins.src2);
+            jumpIfNotNumber(Reg::RAX, slow);
+            jumpIfNotNumber(Reg::RCX, slow);
             enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
             enc.addsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src2));
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
+            enc.jmpLabel(done);
+            bindHere(slow);
+            // String concatenation or "Operands must be numbers or strings."
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            emitCallRuntimeSym("aot_add_slow_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            bindHere(done);
             break;
         }
-        case IROp::Sub: {
-            enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.subsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src2));
-            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
-            break;
-        }
-        case IROp::Mul: {
-            enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.mulsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src2));
-            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
-            break;
-        }
+        case IROp::Sub:
+        case IROp::Mul:
         case IROp::Div: {
+            int err = errLabel(0);
+            loadRaw(Reg::RAX, ins.src1);
+            loadRaw(Reg::RCX, ins.src2);
+            jumpIfNotNumber(Reg::RAX, err);
+            jumpIfNotNumber(Reg::RCX, err);
             enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.divsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src2));
+            if (ins.op == IROp::Sub)
+                enc.subsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src2));
+            else if (ins.op == IROp::Mul)
+                enc.mulsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src2));
+            else
+                enc.divsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src2));
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
             break;
         }
         case IROp::Mod: {
-            // fmod(a, b) — call jit_mod_helper
+            int err = errLabel(0);
+            loadRaw(Reg::RAX, ins.src1);
+            loadRaw(Reg::RCX, ins.src2);
+            jumpIfNotNumber(Reg::RAX, err);
+            jumpIfNotNumber(Reg::RCX, err);
             enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
             enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-            enc.callSymbol("jit_mod_helper");
+            emitCallRuntimeSym("jit_mod_helper"); // fmod(a, b)
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
         }
 
         case IROp::And:
         case IROp::Or:
-        case IROp::Xor: {
-            // Bitwise op on doubles-as-bits. We convert both
-            // operands to int64 via CVTTSD2SI, do the integer op,
-            // and CVTSI2SD back.
-            // The trick: CVTTSD2SI reads from an XMM register, but
-            // CVTSI2SD reads from a memory operand. So we store
-            // the int result to args[0] (the callee slot, unused
-            // at this IR level) and CVTSI2SD from there.
-            enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.cvttsd2siRM(Reg::RAX, XReg::XMM4);
-            enc.movsdRM(XReg::XMM5, Reg::R12, slotOff(ins.src2));
-            enc.cvttsd2siRM(Reg::RBX, XReg::XMM5);
-            if (ins.op == IROp::And)
-                enc.andRR(Reg::RAX, Reg::RBX);
-            else if (ins.op == IROp::Or)
-                enc.orRR(Reg::RAX, Reg::RBX);
-            else
-                enc.xorRR(Reg::RAX, Reg::RBX);
-            enc.movMR(Reg::R12, Reg::RAX); // args[0] = rax
-            enc.cvtsi2sdRM(XReg::XMM4, Reg::R12, 0);
-            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
-            break;
-        }
+        case IROp::Xor:
         case IROp::Shl:
         case IROp::Shr: {
-            // SHL/SHR with count in CL (rcx).
+            // The VM computes these on int32_t (static_cast<int32_t>(double),
+            // 32-bit shifts, arithmetic >>) and converts the int32 result
+            // back to double. Use the same 32-bit instructions so results
+            // (including overflow and shift-count masking) are identical.
+            int err = errLabel(0);
+            loadRaw(Reg::RAX, ins.src1);
+            loadRaw(Reg::RCX, ins.src2);
+            jumpIfNotNumber(Reg::RAX, err);
+            jumpIfNotNumber(Reg::RCX, err);
             enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.cvttsd2siRM(Reg::RAX, XReg::XMM4);
+            enc.cvttsd2si32(Reg::RAX, XReg::XMM4);
             enc.movsdRM(XReg::XMM5, Reg::R12, slotOff(ins.src2));
-            enc.cvttsd2siRM(Reg::RCX, XReg::XMM5);
-            if (ins.op == IROp::Shl)
-                enc.shlRC(Reg::RAX);
-            else
-                enc.shrRC(Reg::RAX);
-            enc.movMR(Reg::R12, Reg::RAX);
-            enc.cvtsi2sdRM(XReg::XMM4, Reg::R12, 0);
+            enc.cvttsd2si32(Reg::RCX, XReg::XMM5);
+            switch (ins.op)
+            {
+            case IROp::And:
+                enc.andRR(Reg::RAX, Reg::RCX);
+                break;
+            case IROp::Or:
+                enc.orRR(Reg::RAX, Reg::RCX);
+                break;
+            case IROp::Xor:
+                enc.xorRR(Reg::RAX, Reg::RCX);
+                break;
+            case IROp::Shl:
+                enc.shl32C(Reg::RAX); // count in CL
+                break;
+            default:
+                enc.sar32C(Reg::RAX);
+                break;
+            }
+            enc.cvtsi2sd32(XReg::XMM4, Reg::RAX);
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
             break;
         }
         case IROp::BitNot: {
+            int err = errLabel(1);
+            loadRaw(Reg::RAX, ins.src1);
+            jumpIfNotNumber(Reg::RAX, err);
             enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.cvttsd2siRM(Reg::RAX, XReg::XMM4);
+            enc.cvttsd2si32(Reg::RAX, XReg::XMM4);
             enc.xorRI(Reg::RAX, -1);
-            enc.movMR(Reg::R12, Reg::RAX);
-            enc.cvtsi2sdRM(XReg::XMM4, Reg::R12, 0);
+            enc.cvtsi2sd32(XReg::XMM4, Reg::RAX);
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
             break;
         }
         case IROp::Not: {
-            // Logical NOT: result = (src1 == 0) ? 1 : 0
-            // UCOMISD xmm4, xmm5(=0) -> ZF=1 iff equal
-            // SETZ al, MOVZX rax, CVTSI2SD.
-            enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.xorpsRR(XReg::XMM5, XReg::XMM5); // xmm5 = 0
-            enc.emitByte(0x66);
-            enc.emitByte(0x0F);
-            enc.emitByte(0x2E);
-            enc.emitModRM(0b11, 4, 5); // UCOMISD xmm4, xmm5
-            enc.emitByte(0x0F);
-            enc.emitByte(0x94);
-            enc.emitByte(0xC0); // SETZ al
-            enc.emitByte(0x48);
-            enc.emitByte(0x0F);
-            enc.emitByte(0xB6);
-            enc.emitByte(0xC0); // MOVZX rax, al
-            enc.movMR(Reg::R12, Reg::RAX);
-            enc.cvtsi2sdRM(XReg::XMM4, Reg::R12, 0);
-            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
+            // VM semantics: !x is true for false and nil, false otherwise
+            // (numbers, including 0, are truthy).
+            computeFalsy(ins.src1);
+            enc.setcc(6, Reg::RAX); // SETBE
+            enc.movzx8(Reg::RAX, Reg::RAX);
+            storeBoxedBool(ins.dst);
             break;
         }
         case IROp::Neg: {
-            enc.xorpsRR(XReg::XMM4, XReg::XMM4); // 0
-            enc.subsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
+            int err = errLabel(1);
+            loadRaw(Reg::RAX, ins.src1);
+            jumpIfNotNumber(Reg::RAX, err);
+            enc.movRI64(Reg::RCX, SIGN_BIT); // flip the sign bit: exact -x, incl. -0.0
+            enc.xorRR(Reg::RAX, Reg::RCX);
+            storeRaw(ins.dst, Reg::RAX);
             break;
         }
 
-        case IROp::CmpEq:
-        case IROp::CmpNe:
         case IROp::CmpLt:
         case IROp::CmpLe:
         case IROp::CmpGt:
         case IROp::CmpGe: {
-            // SETcc + MOVZX + CVTSI2SD
-            uint8_t setcc = 0;
-            switch (ins.op)
-            {
-            case IROp::CmpEq:
-                setcc = 0x94;
-                break; // SETZ
-            case IROp::CmpNe:
-                setcc = 0x95;
-                break; // SETNZ
-            case IROp::CmpLt:
-                setcc = 0x92;
-                break; // SETB
-            case IROp::CmpLe:
-                setcc = 0x96;
-                break; // SETBE
-            case IROp::CmpGt:
-                setcc = 0x97;
-                break; // SETA
-            case IROp::CmpGe:
-                setcc = 0x93;
-                break; // SETAE
-            default:
-                break;
-            }
+            // Operand order is chosen so that "unordered" (NaN) sets CF=1,
+            // which makes SETA/SETAE false — matching C++ `a < b` etc.
+            int err = errLabel(0);
+            loadRaw(Reg::RAX, ins.src1);
+            loadRaw(Reg::RCX, ins.src2);
+            jumpIfNotNumber(Reg::RAX, err);
+            jumpIfNotNumber(Reg::RCX, err);
             enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
             enc.movsdRM(XReg::XMM5, Reg::R12, slotOff(ins.src2));
-            enc.emitByte(0x66);
-            enc.emitByte(0x0F);
-            enc.emitByte(0x2E);
-            enc.emitModRM(0b11, 4, 5); // UCOMISD xmm4, xmm5
-            enc.emitByte(0x0F);
-            enc.emitByte(setcc);
-            enc.emitByte(0xC0); // SETcc al
-            enc.emitByte(0x48);
-            enc.emitByte(0x0F);
-            enc.emitByte(0xB6);
-            enc.emitByte(0xC0); // MOVZX rax, al
-            enc.movMR(Reg::R12, Reg::RAX);
-            enc.cvtsi2sdRM(XReg::XMM4, Reg::R12, 0);
-            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
+            if (ins.op == IROp::CmpLt || ins.op == IROp::CmpLe)
+                enc.ucomisdRR(XReg::XMM5, XReg::XMM4); // b ? a
+            else
+                enc.ucomisdRR(XReg::XMM4, XReg::XMM5); // a ? b
+            enc.setcc((ins.op == IROp::CmpLt || ins.op == IROp::CmpGt) ? 7 /*A*/ : 3 /*AE*/, Reg::RAX);
+            enc.movzx8(Reg::RAX, Reg::RAX);
+            storeBoxedBool(ins.dst);
+            break;
+        }
+        case IROp::CmpEq:
+        case IROp::CmpNe: {
+            // Numbers compare as doubles (NaN != NaN); everything else goes
+            // through the VM-equivalent helper (strings by content, bools,
+            // nil, otherwise unequal).
+            int slow = newLabel();
+            int merge = newLabel();
+            loadRaw(Reg::RAX, ins.src1);
+            loadRaw(Reg::RCX, ins.src2);
+            jumpIfNotNumber(Reg::RAX, slow);
+            jumpIfNotNumber(Reg::RCX, slow);
+            enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM5, Reg::R12, slotOff(ins.src2));
+            enc.ucomisdRR(XReg::XMM4, XReg::XMM5);
+            enc.setcc(4, Reg::RAX);   // SETE  (ZF)
+            enc.setcc(11, Reg::RCX);  // SETNP (not unordered)
+            enc.andRR8(Reg::RAX, Reg::RCX);
+            enc.jmpLabel(merge);
+            bindHere(slow);
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            emitCallRuntimeSym("aot_values_equal_helper"); // EAX = 0/1
+            bindHere(merge);
+            if (ins.op == IROp::CmpNe)
+                enc.xorR8I(Reg::RAX, 1);
+            enc.movzx8(Reg::RAX, Reg::RAX);
+            storeBoxedBool(ins.dst);
             break;
         }
 
         case IROp::Jump: {
-            // src1 holds the label id (reused field).
-            enc.jmpLabel(ins.src1);
+            enc.jmpLabel(ins.src1); // label id travels in src1
             break;
         }
         case IROp::JumpIfFalse: {
-            enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.xorpsRR(XReg::XMM5, XReg::XMM5);
-            enc.emitByte(0x66);
-            enc.emitByte(0x0F);
-            enc.emitByte(0x2E);
-            enc.emitModRM(0b11, 4, 5);
-            enc.jccLabel(4, ins.src2); // JZ to label
+            computeFalsy(ins.src1);
+            enc.jccLabel(6, ins.src2); // JBE: falsy
             break;
         }
         case IROp::JumpIfTrue: {
-            enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            enc.xorpsRR(XReg::XMM5, XReg::XMM5);
-            enc.emitByte(0x66);
-            enc.emitByte(0x0F);
-            enc.emitByte(0x2E);
-            enc.emitModRM(0b11, 4, 5);
-            enc.jccLabel(5, ins.src2); // JNZ
+            computeFalsy(ins.src1);
+            enc.jccLabel(7, ins.src2); // JA: truthy
             break;
         }
 
         case IROp::CallRuntime: {
-            auto &rod = out.rodata;
-            auto loadRodataStr = [&](const std::string &name) -> std::string {
-                for (auto &r : rod)
-                {
-                    if (r.symbol == name)
-                        return name;
-                }
-                RodataEntry e;
-                e.symbol = "trypillia_str_" + std::to_string(rod.size());
-                e.data.assign(name.begin(), name.end());
-                e.data.push_back(0);
-                rod.push_back(e);
-                return e.symbol;
-            };
-            auto emitRodataLEA = [&](Reg64 reg, const std::string &name) {
-                std::string sym = loadRodataStr(name);
-                enc.leaRipSymbol(reg, sym);
-            };
-
             const std::string &sym = ins.symbol;
-            if (sym == "jit_call_helper")
+            if (sym == "aot_call_helper")
             {
                 enc.movRR(Reg::RDI, Reg::R13);
                 enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
                 enc.leaRM(Reg::RSI, Reg::R12, slotOff(ins.src1));
                 enc.movRI32(Reg::RDX, ins.argc);
-                enc.callSymbol(sym);
+                emitCallRuntimeSym(sym);
                 enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             }
-            else if (sym == "jit_get_global_helper")
+            else if (sym == "aot_get_global_helper")
             {
                 enc.movRR(Reg::RDI, Reg::R13);
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.callSymbol(sym);
+                rodataLEA(Reg::RSI, ins.strArg);
+                emitCallRuntimeSym(sym);
                 enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_set_global_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_build_list_helper" || sym == "jit_build_map_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.leaRM(Reg::RSI, Reg::R12, slotOff(ins.src1));
-                enc.movRI32(Reg::RDX, ins.argc);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_index_get_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_index_set_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.movsdRM(XReg::XMM2, Reg::R12, slotOff(ins.src3));
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_property_get_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_property_set_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_iter_has_next_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_create_class_helper" || sym == "jit_create_abstract_class_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_bind_method_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.movRI32(Reg::RDX, ins.immI);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_bind_static_method_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_inherit_helper" || sym == "jit_mixin_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_get_super_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_field_modifier_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.movRI32(Reg::RDX, ins.immI);
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_create_closure_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.dst));
-                enc.leaRM(Reg::RSI, Reg::R12, slotOff(ins.src1));
-                enc.movRI32(Reg::RDX, ins.argc);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_get_upvalue_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movRI32(Reg::RDX, ins.immI);
-                enc.callSymbol(sym);
-                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-            }
-            else if (sym == "jit_set_upvalue_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movRI32(Reg::RDX, ins.immI);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_close_upvalue_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.leaRM(Reg::RSI, Reg::R12, slotOff(ins.src1));
-                enc.callSymbol(sym);
             }
             else
             {
-                // Fallback: generic call (vm in RDI, XMM0=src1, RSI=args*, EDX=argc)
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.leaRM(Reg::RSI, Reg::R12, slotOff(ins.src1));
-                enc.movRI32(Reg::RDX, ins.argc);
-                enc.callSymbol(sym);
-                if (ins.dst >= 0)
-                {
-                    enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
-                }
+                out.ok = false;
+                out.error = "unsupported runtime helper in AOT backend: " + sym;
+                return out;
             }
             break;
         }
         case IROp::CallRuntimeVoid: {
-            auto &rod = out.rodata;
-            auto loadRodataStr = [&](const std::string &name) -> std::string {
-                for (auto &r : rod)
-                {
-                    if (r.symbol == name)
-                        return name;
-                }
-                RodataEntry e;
-                e.symbol = "trypillia_str_" + std::to_string(rod.size());
-                e.data.assign(name.begin(), name.end());
-                e.data.push_back(0);
-                rod.push_back(e);
-                return e.symbol;
-            };
-            auto emitRodataLEA = [&](Reg64 reg, const std::string &name) {
-                std::string sym = loadRodataStr(name);
-                enc.leaRipSymbol(reg, sym);
-            };
-
             const std::string &sym = ins.symbol;
-            if (sym == "jit_set_global_helper")
+            if (sym == "jit_set_global_helper" || sym == "aot_set_global_helper")
             {
                 enc.movRR(Reg::RDI, Reg::R13);
-                emitRodataLEA(Reg::RSI, ins.strArg);
+                rodataLEA(Reg::RSI, ins.strArg);
                 enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_define_global_helper" || sym == "jit_set_global_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_inherit_helper" || sym == "jit_mixin_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_set_upvalue_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movRI32(Reg::RDX, ins.immI);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_close_upvalue_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.leaRM(Reg::RSI, Reg::R12, slotOff(ins.src1));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_field_modifier_helper")
-            {
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.movRI32(Reg::RDX, ins.immI);
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_index_set_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.movsdRM(XReg::XMM2, Reg::R12, slotOff(ins.src3));
-                enc.callSymbol(sym);
-            }
-            else if (sym == "jit_property_set_helper")
-            {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                emitRodataLEA(Reg::RSI, ins.strArg);
-                enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                enc.callSymbol(sym);
+                emitCallRuntimeSym(sym);
             }
             else
             {
-                // Fallback
-                enc.movRR(Reg::RDI, Reg::R13);
-                if (ins.src1 >= 0)
-                {
-                    enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                }
-                if (ins.src2 >= 0)
-                {
-                    enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-                }
-                if (!ins.strArg.empty())
-                {
-                    emitRodataLEA(Reg::RSI, ins.strArg);
-                }
-                if (ins.argc > 0)
-                {
-                    enc.movRI32(Reg::RDX, ins.argc);
-                }
-                if (ins.immI != 0)
-                {
-                    enc.movRI32(Reg::RDX, ins.immI);
-                }
-                enc.callSymbol(sym);
+                out.ok = false;
+                out.error = "unsupported runtime helper in AOT backend: " + sym;
+                return out;
             }
             break;
         }
@@ -603,116 +440,81 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             enc.movRR(Reg::RSI, Reg::R12);
             enc.movRI32(Reg::RDX, ins.argc);
             if (ins.argc > 0)
-            {
                 enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(1));
-            }
             else
-            {
                 enc.xorpsRR(XReg::XMM0, XReg::XMM0);
-            }
-            enc.callSymbol(ins.symbol);
+            emitCallRuntimeSym(ins.symbol);
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
         }
 
         case IROp::Return: {
             if (ins.src1 >= 0)
-            {
                 enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-            }
             else
-            {
                 enc.xorpsRR(XReg::XMM0, XReg::XMM0);
-            }
-            // Prologue only pushed r12 and r13 (in that order), so the
-            // epilogue must pop exactly those two, in reverse order.
-            // (A stray extra pop here previously consumed the return
-            // address off the stack, corrupting every AOT `return`.)
-            enc.emitByte(0x41);
-            enc.emitByte(0x5D); // pop r13
-            enc.emitByte(0x41);
-            enc.emitByte(0x5C); // pop r12
-            enc.ret();
+            emitEpilogue();
             break;
         }
 
         case IROp::RecursiveBaseCase: {
-            // Inline fast path: if (args[src1*8] < immD)
-            //     { args[dst*8] = args[src1*8]; jmp endLabel; }
-            // The IR's lowering follows this with a CallDirect (the
-            // recursive call) and an unconditional Jump to endLabel,
-            // so this is a single JB-out followed by fallthrough to
-            // the call.
+            // if (args[src1] < immD) { args[dst] = args[src1]; goto endLabel; }
             enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(ins.src1));
-            // Spill immD to args[dst*8] as a memory operand for
-            // UCOMISD. This is safe because the recursive call (which
-            // is the next instr) overwrites args[dst*8] with the
-            // result anyway.
             uint64_t bits;
             std::memcpy(&bits, &ins.immD, sizeof(double));
             emitMovImm64ToMem(enc, Reg::R12, slotOff(ins.dst), bits);
-            // UCOMISD xmm4, [r12 + dst*8]
-            // Encoding: 66 REX(0x41 since R12 is high) 0F 2E
-            //   ModRM(10, 4, 100) SIB(0,4,4) disp32
-            enc.emitByte(0x66);
-            enc.emitByte(0x41);
-            enc.emitByte(0x0F);
-            enc.emitByte(0x2E);
-            enc.emitModRM(0b10, 4, 0b100);
-            enc.emitSIB(0, 0b100, 4);
-            enc.emitI32(slotOff(ins.dst));
-            // JB (cc=2) to the endLabel
-            enc.jccLabel(2, ins.endLabel);
-            // args[dst*8] = args[src1*8] for the base case
+            enc.movsdRM(XReg::XMM5, Reg::R12, slotOff(ins.dst));
+            enc.ucomisdRR(XReg::XMM5, XReg::XMM4); // threshold ? value
+            enc.jccLabel(7, ins.endLabel);         // JA: threshold > value (false for NaN)
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
-            // JMP endLabel (we set src1 here as a label id reuse)
             enc.jmpLabel(ins.endLabel);
             break;
         }
+        default:
+            out.ok = false;
+            out.error = "unsupported IR op in AOT backend";
+            return out;
         } // switch
     } // for
 
-    // Bind "end-of-function" labels (those pointing just past the
-    // last instr, used for the RecursiveBaseCase fast-path).
+    // Bind "end-of-function" labels (those pointing just past the last instr).
     for (size_t lid = 0; lid < ir.labelTargetInstr.size(); ++lid)
     {
         if (ir.labelTargetInstr[lid] == static_cast<int>(ir.code.size()))
-        {
             labelToOffset[static_cast<int>(lid)] = enc.currentOffset();
-            labelOffsetsById[lid] = enc.currentOffset();
-        }
     }
 
-    // If no explicit RETURN was emitted, fall through to a default
-    // return-0 (matches JIT's finalize behavior).
-    bool hasReturn = false;
-    for (const auto &ins : ir.code)
+    // Always terminate the function with a default return, so that falling
+    // off the end (or jumping to the end) is well-defined and never runs
+    // into the error stubs below.
+    enc.xorpsRR(XReg::XMM0, XReg::XMM0);
+    emitEpilogue();
+
+    // Out-of-line runtime-error stubs (never return).
+    for (auto &stub : errStubs)
     {
-        if (ins.op == IROp::Return)
-        {
-            hasReturn = true;
-            break;
-        }
-    }
-    if (!hasReturn)
-    {
-        enc.xorpsRR(XReg::XMM0, XReg::XMM0);
-        // Prologue only pushed r12 and r13 (in that order), so the
-        // epilogue must pop exactly those two, in reverse order.
-        enc.emitByte(0x41);
-        enc.emitByte(0x5D); // pop r13
-        enc.emitByte(0x41);
-        enc.emitByte(0x5C); // pop r12
-        enc.ret();
+        bindHere(stub.label);
+        enc.movRI32(Reg::RDI, stub.kind);
+        enc.callSymbol("aot_type_error_helper");
+        enc.emitByte(0xCC); // INT3: unreachable
     }
 
-    // Patch forward jumps with the actual offsets.
-    std::vector<size_t> byId(ir.labelTargetInstr.size(), 0);
+    // Resolve labels. Every label that is the target of a jump MUST be
+    // bound; a silently-unresolved label used to produce a zero-length jump.
+    const auto &pending = enc.pendingJumps();
+    std::vector<size_t> byId(static_cast<size_t>(nextLabel), 0);
     for (auto &kv : labelToOffset)
     {
-        if (kv.first >= 0 && kv.first < static_cast<int>(byId.size()))
+        if (kv.first >= 0 && kv.first < nextLabel)
+            byId[static_cast<size_t>(kv.first)] = kv.second;
+    }
+    for (size_t lid = 0; lid < pending.size(); ++lid)
+    {
+        if (!pending[lid].empty() && labelToOffset.count(static_cast<int>(lid)) == 0)
         {
-            byId[kv.first] = kv.second;
+            out.ok = false;
+            out.error = "internal error: jump to unbound label " + std::to_string(lid);
+            return out;
         }
     }
     enc.patchLabels(byId);
