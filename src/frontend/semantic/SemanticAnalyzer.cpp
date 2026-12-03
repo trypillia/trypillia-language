@@ -5,6 +5,7 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <unordered_set>
 
 #include "../../native/StdLib.h"
 #include "../../utils/ErrorHandling.h"
@@ -21,6 +22,7 @@ class SemanticVisitor : public ASTVisitor
     SymbolTable *currentScope;
     std::string currentNamespace = "";
     std::map<std::string, std::string> useAliases;
+    std::unordered_set<std::string> *loadedModules = nullptr;
 
     std::string resolveName(const std::string &name)
     {
@@ -555,6 +557,13 @@ class SemanticVisitor : public ASTVisitor
             currentFilename = previousFilename;
             return;
         }
+
+        std::string canonicalPath = std::filesystem::weakly_canonical(currentFilename).string();
+        if (loadedModules && !loadedModules->insert(canonicalPath).second)
+        {
+            currentFilename = previousFilename;
+            return;
+        }
         std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         Lexer lexer(source);
         Parser parser(lexer);
@@ -604,8 +613,10 @@ SymbolTable *SemanticAnalyzer::analyze(ASTNode *ast)
     if (!ast)
         return nullptr;
     SymbolTable *globals = new SymbolTable();
+    std::unordered_set<std::string> loadedModules;
     SemanticVisitor visitor(globals);
     visitor.currentFilename = this->currentFilename;
+    visitor.loadedModules = &loadedModules;
     ast->accept(&visitor);
     return globals;
 }
