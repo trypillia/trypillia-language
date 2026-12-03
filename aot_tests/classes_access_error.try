@@ -1,0 +1,9 @@
+class Vault {
+    private let secret;
+    fn init(s) {
+        this.secret = s;
+    }
+}
+
+let v = Vault(42);
+print(v.secret);

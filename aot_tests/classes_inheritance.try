@@ -1,0 +1,34 @@
+trait Loud {
+    fn shout() {
+        return this.speak() + "!!!";
+    }
+}
+
+abstract class Animal {
+    let name;
+    fn init(n) {
+        this.name = n;
+    }
+    abstract fn speak();
+    fn describe() {
+        return "Animal(" + this.name + ")";
+    }
+}
+
+class Dog < Animal implements Loud {
+    fn init(n) {
+        this.name = n;
+    }
+    fn speak() {
+        return this.name + " barks";
+    }
+    fn fullDescribe() {
+        return super.describe() + ": " + this.speak();
+    }
+}
+
+let d = Dog("Rex");
+print(d.speak());
+print(d.shout());
+print(d.describe());
+print(d.fullDescribe());
