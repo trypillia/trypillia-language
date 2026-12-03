@@ -1,0 +1,4 @@
+fn boom(flag) {
+    return boom(flag);
+}
+print(boom(true));

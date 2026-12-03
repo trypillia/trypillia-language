@@ -1,0 +1,9 @@
+fn calc(a, b = 10, c = 100) {
+    return a + b + c;
+}
+
+print(calc(1));
+print(calc(1, 2));
+print(calc(1, 2, 3));
+print(calc(1, nil, 3));
+print(calc(1, nil, nil));

@@ -1,0 +1,28 @@
+fn inc(x) { return x + 1; }
+fn dbl(x) { return x * 2; }
+
+fn applyTwice(f, x) {
+    return f(f(x));
+}
+
+fn pickOp(flag) {
+    if (flag) return inc;
+    return dbl;
+}
+
+let lam1 = fn(a, b) { return a - b; };
+let lam2 = fn(a, b) { return a * b; };
+
+print(applyTwice(inc, 5));
+print(applyTwice(dbl, 3));
+print(pickOp(true)(10));
+print(pickOp(false)(10));
+print(lam1(10, 3));
+print(lam2(10, 3));
+
+let f = inc;
+print(f == inc);
+print(f == dbl);
+print(f != dbl);
+print(!f);
+print(inc);

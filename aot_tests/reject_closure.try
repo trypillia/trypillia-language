@@ -1,2 +1,5 @@
-let make = fn() { return 1; };
-print(make());
+{
+    let x = 42;
+    let f = fn() { return x; };
+    print(f());
+}

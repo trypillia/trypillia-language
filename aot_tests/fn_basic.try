@@ -1,0 +1,45 @@
+fn zero() {
+    return 42;
+}
+
+fn noReturn(x) {
+    let y = x + 1;
+}
+
+fn add(a, b) {
+    return a + b;
+}
+
+fn earlyReturn(x) {
+    if (x < 0) {
+        let neg = -x;
+        return neg;
+    }
+    let doubled = x * 2;
+    if (doubled > 10) return 10;
+    return doubled;
+}
+
+fn loopReturn(limit) {
+    for (let i = 0; i < 20; i = i + 1) {
+        if (i == limit) return i * 100;
+    }
+    return -1;
+}
+
+fn outer(a) {
+    fn inner(b) {
+        return b * 3;
+    }
+    return inner(a) + 1;
+}
+
+print(zero());
+print(noReturn(5));
+print(add(17, 25));
+print(earlyReturn(-7));
+print(earlyReturn(3));
+print(earlyReturn(9));
+print(loopReturn(6));
+print(loopReturn(50));
+print(outer(4));
