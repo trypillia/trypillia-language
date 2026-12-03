@@ -1,0 +1,7 @@
+load "fixtures/load_value.try";
+
+describe("load statement", fn() {
+    it("loads file via load", fn() {
+        assertEq(loadedValue(), 7);
+    });
+});
