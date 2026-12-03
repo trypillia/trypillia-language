@@ -1238,15 +1238,14 @@ class CompilerVisitor : public ASTVisitor
         emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_SET),
                   static_cast<uint8_t>(chunk->addConstant(node->memberName.lexeme)));
     }
-    void visit(LoadStmt *node) override
+    void loadModuleFile(const std::string &filename)
     {
-        std::string path = node->filename.lexeme;
+        std::string path = filename;
         if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
         {
             path = path.substr(1, path.size() - 2);
         }
 
-        // Resolve relative to the current file
         if (!path.empty() && path.front() != '/')
         {
             size_t slashPos = compiler_filename.find_last_of('/');
@@ -1259,7 +1258,6 @@ class CompilerVisitor : public ASTVisitor
         std::ifstream file(path);
         if (!file.is_open())
         {
-            // Fallback to <cwd>/lib/<path>
             std::string cwd = std::filesystem::current_path().string();
             std::string libPath = cwd + "/lib/" + path.substr(path.find_last_of('/') + 1);
             file.open(libPath);
@@ -1302,6 +1300,16 @@ class CompilerVisitor : public ASTVisitor
             upvalues.resize(old_upvaluesSize);
             loops.resize(old_loopsSize);
         }
+    }
+
+    void visit(LoadStmt *node) override
+    {
+        loadModuleFile(node->filename.lexeme);
+    }
+
+    void visit(ImportStmt *node) override
+    {
+        loadModuleFile(node->filename.lexeme);
     }
 
     void visit(DictExpr *node) override
