@@ -421,6 +421,11 @@ StmtNode *Parser::statement()
         return loadStatement();
     }
 
+    if (match(TokenType::IMPORT))
+    {
+        return importStatement();
+    }
+
     if (match(TokenType::WHILE))
     {
         return whileStatement();
