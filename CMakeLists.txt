@@ -68,7 +68,8 @@ FetchContent_MakeAvailable(mbedtls)
 FetchContent_Declare(
   sljit
   GIT_REPOSITORY https://github.com/zherczeg/sljit.git
-  GIT_TAG        master
+  # Pinned: building against a moving `master` made builds non-reproducible.
+  GIT_TAG        23d64b71b8f5fa51d774a01459770f7e1b68d371
 )
 FetchContent_GetProperties(sljit)
 if(NOT sljit_POPULATED)
@@ -120,23 +121,30 @@ target_link_libraries(trypillia_aot PUBLIC trypillia_rt trypillia_core)
 
 # --- CLI binaries ---
 
+# The AOTMain/AOTModule/Linker symbols must be present in the final binary even
+# though nothing references them directly, so trypillia_aot is linked as a whole
+# archive. The flag spelling is linker specific, so pick it per platform
+# (GNU-style `-Wl,--whole-archive` is not understood by Apple's ld or MSVC).
+function(trypillia_link_whole_aot target)
+    if(MSVC)
+        target_link_libraries(${target} PRIVATE
+            "/WHOLEARCHIVE:$<TARGET_FILE:trypillia_aot>" trypillia_aot trypillia_core trypillia_rt)
+    elseif(APPLE)
+        target_link_libraries(${target} PRIVATE
+            "-Wl,-force_load,$<TARGET_FILE:trypillia_aot>" trypillia_aot trypillia_core trypillia_rt)
+    else()
+        target_link_libraries(${target} PRIVATE
+            -Wl,--whole-archive trypillia_aot -Wl,--no-whole-archive
+            trypillia_core
+            trypillia_rt)
+    endif()
+endfunction()
+
 add_executable(trypillia src/main.cpp)
-# --whole-archive is needed so AOTMain's symbols (used only by
-# external linkers, not by the CLI itself) are present in the
-# final binary, and so the AOTModule / Linker / AOTTrampoline
-# symbols are pulled in for `build --aot` to use.
-target_link_libraries(trypillia
-    -Wl,--whole-archive trypillia_aot -Wl,--no-whole-archive
-    trypillia_core
-    trypillia_rt
-)
+trypillia_link_whole_aot(trypillia)
 
 add_executable(trypillia-test src/test_runner_main.cpp)
-target_link_libraries(trypillia-test
-    -Wl,--whole-archive trypillia_aot -Wl,--no-whole-archive
-    trypillia_core
-    trypillia_rt
-)
+trypillia_link_whole_aot(trypillia-test)
 
 # Explicitly link atomic for 32-bit ARM (like Android/Termux armv7)
 include(CheckLibraryExists)
