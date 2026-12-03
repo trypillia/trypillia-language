@@ -169,9 +169,14 @@ class Encoder
     // loading int constants when the upper bits don't matter)
     void movRI32(Reg64 dst, int32_t imm);
 
-    // MOV [r64], imm32 (sign-extended; for storing small ints in
-    // local slots)
+    // MOV dword [base+disp32], imm32 -- a true 32-bit store (no REX.W), so
+    // two of these can write the halves of a 64-bit slot without the
+    // first one spilling into the neighbouring slot.
     void movMI32(Reg64 base, int32_t disp, int32_t imm);
+
+    // MOV r64, [base+disp32]  /  MOV [base+disp32], r64
+    void movRMD(Reg64 dst, Reg64 base, int32_t disp);
+    void movMRD(Reg64 base, int32_t disp, Reg64 src);
 
     // LEA r64, [base+disp32]
     void leaRM(Reg64 dst, Reg64 base, int32_t disp);
@@ -207,8 +212,18 @@ class Encoder
     // CVTSI2SD xmm, r/m64 (convert signed 64-bit int to scalar double)
     void cvtsi2sdRM(Xmm dst, Reg64 base, int32_t disp);
 
-    // CVTTSD2SI r64, xmm (truncate scalar double to signed 64-bit int)
+    // CVTTSD2SI r64, xmm (truncate scalar double to signed 64-bit int).
+    // `dst` is the destination GPR (ModRM.reg), `src` the XMM (ModRM.rm).
     void cvttsd2siRM(Reg64 dst, Xmm src);
+
+    // CVTTSD2SI r32, xmm -- matches C++ static_cast<int32_t>(double) on x86.
+    void cvttsd2si32(Reg64 dst, Xmm src);
+
+    // CVTSI2SD xmm, r32 (signed 32-bit register source)
+    void cvtsi2sd32(Xmm dst, Reg64 src);
+
+    // UCOMISD xmm, xmm
+    void ucomisdRR(Xmm a, Xmm b);
 
     // UCOMISD xmm, [r64+disp] (compare scalar doubles, set EFLAGS)
     void ucomisdRM(Xmm a, Reg64 base, int32_t disp);
@@ -221,6 +236,16 @@ class Encoder
     void xorRI(Reg64 dst, int32_t imm); // XOR r64, imm32
     void shlRC(Reg64 dst);              // SHL r64, cl  (count in CL)
     void shrRC(Reg64 dst);              // SAR r64, cl
+    void shl32C(Reg64 dst);             // SHL r32, cl  (count masked to 5 bits)
+    void sar32C(Reg64 dst);             // SAR r32, cl  (arithmetic, 5-bit count)
+    void addRR(Reg64 dst, Reg64 src);   // ADD r64, r64
+    void subRR(Reg64 dst, Reg64 src);   // SUB r64, r64
+    void cmpRR(Reg64 a, Reg64 b);       // CMP r64, r64  (flags = a - b)
+    void cmpRI8(Reg64 a, int8_t imm);   // CMP r64, imm8 (sign-extended)
+    void setcc(int cc, Reg64 dst);      // SETcc r8  (dst must be RAX..RBX)
+    void movzx8(Reg64 dst, Reg64 src);  // MOVZX r64, r8 (src must be RAX..RBX)
+    void andRR8(Reg64 dst, Reg64 src);  // AND r8, r8 (RAX..RBX only)
+    void xorR8I(Reg64 dst, int8_t imm); // XOR r8, imm8 (RAX..RBX only)
     void movRC(Reg64 dst, Reg64 src);   // MOV r64, rcx-equivalent (for CL)
 
     // SUB rsp, imm8 / ADD rsp, imm8  (small stack adjust for spills)
