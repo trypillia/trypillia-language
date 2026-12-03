@@ -28,6 +28,27 @@ namespace
 using AotFn = double (*)(void *vm, double *args, int argCount, double n);
 static thread_local int g_aot_call_depth = 1; // 1 = top-level script frame (mirrors VM::frames)
 
+struct AotOpenUpvalue
+{
+    double *frameBase;
+    int slot;
+    ObjUpvalue *upvalue;
+};
+
+static thread_local std::vector<AotOpenUpvalue> g_aot_open_upvalues;
+
+static ObjUpvalue *aotCaptureUpvalue(double *frameBase, int slot)
+{
+    for (auto &entry : g_aot_open_upvalues)
+    {
+        if (entry.frameBase == frameBase && entry.slot == slot)
+            return entry.upvalue;
+    }
+    auto *uv = new ObjUpvalue(reinterpret_cast<VMValue *>(&frameBase[slot]));
+    g_aot_open_upvalues.push_back({frameBase, slot, uv});
+    return uv;
+}
+
 VMValue fromBits(double d)
 {
     VMValue v;
@@ -147,20 +168,96 @@ extern "C" double aot_make_string_helper(void *vm_ptr, const char *data, int len
     return bits;
 }
 
+// Close every open upvalue belonging to `frameBase` at slot >= `fromSlot`.
+extern "C" void aot_close_upvalues_helper(double *frameBase, int fromSlot)
+{
+    size_t write = 0;
+    for (size_t i = 0; i < g_aot_open_upvalues.size(); ++i)
+    {
+        auto &entry = g_aot_open_upvalues[i];
+        if (entry.frameBase == frameBase && entry.slot >= fromSlot)
+        {
+            entry.upvalue->closed = *entry.upvalue->location;
+            entry.upvalue->location = &entry.upvalue->closed;
+        }
+        else
+        {
+            if (write != i)
+                g_aot_open_upvalues[write] = entry;
+            ++write;
+        }
+    }
+    g_aot_open_upvalues.resize(write);
+}
+
+// OP_GET_UPVALUE: read current closure's captured upvalue slot.
+extern "C" double aot_get_upvalue_helper(void *vm_ptr, int slot)
+{
+    VM *vm = static_cast<VM *>(vm_ptr);
+    if (!vm->jitClosure || slot < 0 || slot >= static_cast<int>(vm->jitClosure->upvalues.size()) ||
+        !vm->jitClosure->upvalues[slot])
+        panic("Invalid upvalue access.");
+    return toBits(*vm->jitClosure->upvalues[slot]->location);
+}
+
+// OP_SET_UPVALUE: write current closure's captured upvalue slot.
+extern "C" void aot_set_upvalue_helper(void *vm_ptr, int slot, double val_bits)
+{
+    VM *vm = static_cast<VM *>(vm_ptr);
+    if (!vm->jitClosure || slot < 0 || slot >= static_cast<int>(vm->jitClosure->upvalues.size()) ||
+        !vm->jitClosure->upvalues[slot])
+        panic("Invalid upvalue access.");
+    *vm->jitClosure->upvalues[slot]->location = fromBits(val_bits);
+}
+
+// OP_CLOSURE: wrap an AOT-compiled native function pointer into an ObjClosure,
+// capturing any upvalues described by `upval_desc` (pairs of [isLocal, index]).
+// `meta` packs: bits 0..15 = (int16_t)arity, bits 16..31 = (int16_t)maxArity,
+// bits 32..63 = (uint32_t)upvalCount.
+extern "C" double aot_make_closure_with_upvalues_helper(void *vm_ptr, void *fn_ptr, const char *name, uint64_t meta,
+                                                        double *frame_args, const uint8_t *upval_desc)
+{
+    VM *vm = static_cast<VM *>(vm_ptr);
+    int arity = static_cast<int16_t>(meta & 0xFFFFu);
+    int maxArity = static_cast<int16_t>((meta >> 16) & 0xFFFFu);
+    int upvalCount = static_cast<int>(meta >> 32);
+
+    auto *func = new ObjFunction();
+    func->name = name ? name : "";
+    func->arity = arity;
+    func->maxArity = maxArity;
+    func->upvalueCount = upvalCount;
+    func->chunk = nullptr;
+    func->jitAddr = fn_ptr;
+
+    auto *closure = new ObjClosure(func);
+    closure->upvalues.reserve(static_cast<size_t>(upvalCount));
+    for (int i = 0; i < upvalCount; ++i)
+    {
+        uint8_t isLocal = upval_desc[i * 2];
+        uint8_t index = upval_desc[i * 2 + 1];
+        if (isLocal)
+        {
+            closure->upvalues.push_back(aotCaptureUpvalue(frame_args, static_cast<int>(index)));
+        }
+        else
+        {
+            if (!vm->jitClosure || index >= vm->jitClosure->upvalues.size())
+                panic("Invalid enclosing upvalue capture.");
+            closure->upvalues.push_back(vm->jitClosure->upvalues[index]);
+        }
+    }
+    return toBits(VMValue(closure));
+}
+
 // OP_CLOSURE (upvalueCount == 0): wrap an AOT-compiled native function pointer
 // into an ObjClosure so it behaves identically to VM closures (first-class
 // values, globals/locals, printing as "<closure name>", identity equality).
 extern "C" double aot_make_closure_helper(void *vm_ptr, void *fn_ptr, const char *name, int arity, int maxArity)
 {
-    (void)vm_ptr;
-    auto *func = new ObjFunction();
-    func->name = name ? name : "";
-    func->arity = arity;
-    func->maxArity = maxArity;
-    func->chunk = nullptr;
-    func->jitAddr = fn_ptr;
-    auto *closure = new ObjClosure(func);
-    return toBits(VMValue(closure));
+    uint64_t meta = (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(arity)))) |
+                    (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(maxArity))) << 16);
+    return aot_make_closure_with_upvalues_helper(vm_ptr, fn_ptr, name, meta, nullptr, nullptr);
 }
 
 // OP_CALL: dispatch native functions and AOT-compiled user closures with the
@@ -210,9 +307,14 @@ extern "C" double aot_call_helper(void *vm_ptr, double callee_bits, double *args
             frameArgs[i + 1] = nilBits;
 
         auto fn = reinterpret_cast<AotFn>(func->jitAddr);
+        VM *vm = static_cast<VM *>(vm_ptr);
+        ObjClosure *savedClosure = vm->jitClosure;
+        vm->jitClosure = closure;
         ++g_aot_call_depth;
         double ret = fn(vm_ptr, frameArgs, filledArgs, filledArgs > 0 ? frameArgs[1] : 0.0);
         --g_aot_call_depth;
+        aot_close_upvalues_helper(frameArgs, 0);
+        vm->jitClosure = savedClosure;
         return ret;
     }
     panic("Can only call functions and classes.");
