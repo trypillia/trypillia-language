@@ -87,6 +87,50 @@ static std::string sanitizeName(const std::string &n)
     return r;
 }
 
+static size_t instructionSize(const Chunk *c, size_t i)
+{
+    uint8_t op = c->code[i];
+    switch (static_cast<OpCode>(op))
+    {
+    case OpCode::OP_CONSTANT_WIDE:
+    case OpCode::OP_JUMP:
+    case OpCode::OP_JUMP_IF_FALSE:
+    case OpCode::OP_LOOP:
+    case OpCode::OP_FIELD_MODIFIER:
+        return 3;
+    case OpCode::OP_CONSTANT:
+    case OpCode::OP_GET_LOCAL:
+    case OpCode::OP_SET_LOCAL:
+    case OpCode::OP_GET_GLOBAL:
+    case OpCode::OP_DEFINE_GLOBAL:
+    case OpCode::OP_SET_GLOBAL:
+    case OpCode::OP_GET_UPVALUE:
+    case OpCode::OP_SET_UPVALUE:
+    case OpCode::OP_CALL:
+    case OpCode::OP_BUILD_LIST:
+    case OpCode::OP_BUILD_MAP:
+    case OpCode::OP_CLASS:
+    case OpCode::OP_ABSTRACT_CLASS:
+    case OpCode::OP_GET_SUPER:
+    case OpCode::OP_PROPERTY_GET:
+    case OpCode::OP_PROPERTY_SET:
+    case OpCode::OP_METHOD:
+    case OpCode::OP_ABSTRACT_METHOD:
+    case OpCode::OP_STATIC_METHOD:
+        return 2;
+    case OpCode::OP_CLOSURE: {
+        if (i + 1 >= c->code.size())
+            return 1;
+        uint8_t idx = c->code[i + 1];
+        if (idx >= c->constants.size() || !c->constants[idx].isFunction() || !c->constants[idx].asFunction())
+            return 2;
+        return 2 + 2 * static_cast<size_t>(c->constants[idx].asFunction()->upvalueCount);
+    }
+    default:
+        return 1;
+    }
+}
+
 bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outError)
 {
     if (!function || !function->chunk)
@@ -110,53 +154,11 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
     for (size_t i = 0; i < c->code.size();)
     {
         uint8_t op = c->code[i];
-        if (op == static_cast<uint8_t>(OpCode::OP_NOP))
-        {
-            i += 1;
-        }
-        else if (op == static_cast<uint8_t>(OpCode::OP_JUMP) || op == static_cast<uint8_t>(OpCode::OP_JUMP_IF_FALSE))
-        {
-            i += 3;
-        }
-        else if (op == static_cast<uint8_t>(OpCode::OP_LOOP))
-        {
-            i += 3;
-        }
-        else if (op == static_cast<uint8_t>(OpCode::OP_GET_LOCAL) || op == static_cast<uint8_t>(OpCode::OP_SET_LOCAL))
+        if (op == static_cast<uint8_t>(OpCode::OP_GET_LOCAL) || op == static_cast<uint8_t>(OpCode::OP_SET_LOCAL))
         {
             int slot = c->code[i + 1];
             if (slot > maxLocal)
                 maxLocal = slot;
-            i += 2;
-        }
-        else if (op == static_cast<uint8_t>(OpCode::OP_CONSTANT_WIDE))
-        {
-            i += 3;
-        }
-        else if (op == static_cast<uint8_t>(OpCode::OP_CONSTANT) || op == static_cast<uint8_t>(OpCode::OP_GET_GLOBAL) ||
-                 op == static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL) ||
-                 op == static_cast<uint8_t>(OpCode::OP_SET_GLOBAL) || op == static_cast<uint8_t>(OpCode::OP_CALL) ||
-                 op == static_cast<uint8_t>(OpCode::OP_BUILD_LIST) ||
-                 op == static_cast<uint8_t>(OpCode::OP_BUILD_MAP) ||
-                 op == static_cast<uint8_t>(OpCode::OP_PROPERTY_GET) ||
-                 op == static_cast<uint8_t>(OpCode::OP_PROPERTY_SET) ||
-                 op == static_cast<uint8_t>(OpCode::OP_GET_UPVALUE) ||
-                 op == static_cast<uint8_t>(OpCode::OP_SET_UPVALUE) || op == static_cast<uint8_t>(OpCode::OP_CLASS) ||
-                 op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS) ||
-                 op == static_cast<uint8_t>(OpCode::OP_INHERIT) || op == static_cast<uint8_t>(OpCode::OP_MIXIN) ||
-                 op == static_cast<uint8_t>(OpCode::OP_GET_SUPER) || op == static_cast<uint8_t>(OpCode::OP_METHOD) ||
-                 op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD) ||
-                 op == static_cast<uint8_t>(OpCode::OP_STATIC_METHOD) ||
-                 op == static_cast<uint8_t>(OpCode::OP_INDEX_GET) ||
-                 op == static_cast<uint8_t>(OpCode::OP_INDEX_SET) ||
-                 op == static_cast<uint8_t>(OpCode::OP_ITER_HAS_NEXT) ||
-                 op == static_cast<uint8_t>(OpCode::OP_CLOSE_UPVALUE))
-        {
-            i += 2;
-        }
-        else if (op == static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER))
-        {
-            i += 3;
         }
         else if (op == static_cast<uint8_t>(OpCode::OP_CLOSURE))
         {
@@ -171,12 +173,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                     capturedLocals.insert(upvalueBytes[j * 2 + 1]);
                 }
             }
-            i += 2 + 2 * upvalueCount;
         }
-        else
-        {
-            i += 1;
-        }
+        i += instructionSize(c, i);
     }
     if (maxLocal + 1 > 256)
     {
@@ -224,14 +222,26 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         return static_cast<int>(out.code.size()) - 1;
     };
 
+    bool reachable = true;
+
     for (size_t i = 0; i < c->code.size(); ++i)
     {
-        // Join-point: if a jump target was recorded, sync sp/type
-        // to the recorded values. (Mirrors JITCompiler.cpp.)
+        // Join-point: if a reachable jump targets this offset, control flow
+        // resumes here with the stack depth recorded at the jump site.
         if (expectedSp.count(i))
         {
             sp = expectedSp[i];
             typeStack = expectedStackTypes[i];
+            reachable = true;
+        }
+
+        // Skip dead bytecode emitted after an unconditional return/jump/loop
+        // (for example the compiler's else-skip jump right after `if (c) return x;`),
+        // so unreachable instructions cannot pollute expectedSp or underflow sp.
+        if (!reachable)
+        {
+            i += instructionSize(c, i) - 1;
+            continue;
         }
 
         // Remember where this bytecode offset lands in the IR stream so a
@@ -747,8 +757,11 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             out.code.push_back(jf);
             // Record the join-point state and bind the label when the
             // linearization reaches the *bytecode* target.
-            expectedSp[target] = sp;
-            expectedStackTypes[target] = typeStack;
+            if (!expectedSp.count(target))
+            {
+                expectedSp[target] = sp;
+                expectedStackTypes[target] = typeStack;
+            }
             pendingLabels[target].push_back(targetLabel);
             i += 2;
             break;
@@ -767,9 +780,13 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             j.src1 = targetLabel; // label id travels in src1
             j.sourceBytecodeOffset = i;
             out.code.push_back(j);
-            expectedSp[target] = sp;
-            expectedStackTypes[target] = typeStack;
+            if (!expectedSp.count(target))
+            {
+                expectedSp[target] = sp;
+                expectedStackTypes[target] = typeStack;
+            }
             pendingLabels[target].push_back(targetLabel);
+            reachable = false;
             i += 2;
             break;
         }
@@ -794,6 +811,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             j.sourceBytecodeOffset = i;
             out.code.push_back(j);
             out.bindLabel(targetLabel, known->second);
+            reachable = false;
             i += 2;
             break;
         }
@@ -803,6 +821,9 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             r.src1 = sp > 0 ? sp - 1 : -1;
             r.sourceBytecodeOffset = i;
             out.code.push_back(r);
+            if (sp > 0)
+                sp--;
+            reachable = false;
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_CALL): {
