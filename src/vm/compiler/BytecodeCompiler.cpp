@@ -1260,24 +1260,24 @@ class CompilerVisitor : public ASTVisitor
             return;
         }
 
-        std::string old_fname = compiler_filename;
-        std::string old_namespace = currentNamespace;
-        std::map<std::string, std::string> old_useAliases = useAliases;
-        int old_scopeDepth = scopeDepth;
-        size_t old_localsSize = locals.size();
-        size_t old_upvaluesSize = upvalues.size();
-        size_t old_loopsSize = loops.size();
-        compiler_filename = result.canonicalPath;
-        scopeDepth = 0;
-        result.ast->accept(this);
+        auto *modFunc = new ObjFunction();
+        modFunc->name = "<module:" + filename + ">";
+        modFunc->arity = 0;
+        modFunc->chunk = new Chunk();
+        modFunc->filename = result.canonicalPath;
+
+        CompilerVisitor modVisitor(modFunc->chunk, result.canonicalPath, globalSymbols);
+        modVisitor.loadedModules = &modules;
+        result.ast->accept(&modVisitor);
         delete result.ast;
-        compiler_filename = old_fname;
-        currentNamespace = old_namespace;
-        useAliases = old_useAliases;
-        scopeDepth = old_scopeDepth;
-        locals.resize(old_localsSize);
-        upvalues.resize(old_upvaluesSize);
-        loops.resize(old_loopsSize);
+
+        modVisitor.emitBytes(static_cast<uint8_t>(OpCode::OP_NIL), static_cast<uint8_t>(OpCode::OP_RETURN));
+        modFunc->chunk->initCoverage();
+
+        int idx = chunk->addConstant(modFunc);
+        emitBytes(static_cast<uint8_t>(OpCode::OP_CLOSURE), static_cast<uint8_t>(idx));
+        emitBytes(static_cast<uint8_t>(OpCode::OP_CALL), 0);
+        emitByte(static_cast<uint8_t>(OpCode::OP_POP));
     }
 
     void visit(LoadStmt *node) override
