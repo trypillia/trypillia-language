@@ -1000,6 +1000,21 @@ class LoadStmt : public StmtNode
     void accept(ASTVisitor *visitor) override;
 };
 
+class ImportStmt : public StmtNode
+{
+  public:
+    Token keywordImport;
+    Token filename;
+    Token semicolon;
+
+    ImportStmt(Token keywordImport, Token filename, Token semicolon)
+        : keywordImport(keywordImport), filename(filename), semicolon(semicolon)
+    {
+    }
+
+    void accept(ASTVisitor *visitor) override;
+};
+
 class NamespaceStmt : public StmtNode
 {
   public:
