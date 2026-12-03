@@ -147,7 +147,7 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         if (sym.empty())
         {
             RodataEntry e;
-            e.symbol = "trypillia_str_" + std::to_string(rod.size());
+            e.symbol = ir.name + "_str_" + std::to_string(rod.size());
             e.data.assign(name.begin(), name.end());
             e.data.push_back(0);
             rod.push_back(e);

@@ -230,6 +230,18 @@ static void writeRela(std::ofstream &out, const Elf64Rela &r)
 bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, const std::vector<Symbol> &extraUndefined,
                       std::string &err)
 {
+    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err);
+}
+
+bool ElfWriter::write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
+                      const std::vector<Symbol> &extraUndefined, std::string &err)
+{
+    if (funcs.empty())
+    {
+        err = "cannot write ELF object with no functions";
+        return false;
+    }
+
     std::ofstream out(path, std::ios::binary);
     if (!out.is_open())
     {
@@ -318,21 +330,38 @@ bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, c
     //   [.strtab data]
     //   [.shstrtab data]
     //   [section headers]
-    std::vector<uint8_t> textData = func.code;
+    std::vector<uint8_t> textData;
+    std::vector<uint64_t> funcOffsets;
+    funcOffsets.reserve(funcs.size());
+    for (const auto &fn : funcs)
+    {
+        if (textData.size() % 16)
+        {
+            size_t pad = 16 - (textData.size() % 16);
+            textData.insert(textData.end(), pad, 0x90);
+        }
+        funcOffsets.push_back(textData.size());
+        textData.insert(textData.end(), fn.code.begin(), fn.code.end());
+    }
 
-    // For Phase 1 we use no .rodata entries. The infrastructure is
-    // there for future constants (string literals, class vtables).
     std::vector<uint8_t> rodataData;
     std::vector<std::pair<std::string, uint64_t>> rodataSymbols;
-    for (const auto &rod : func.rodata)
+    std::unordered_map<std::string, uint64_t> rodataSeen;
+    for (const auto &fn : funcs)
     {
-        uint64_t rodOff = rodataData.size();
-        rodataSymbols.push_back({rod.symbol, rodOff});
-        rodataData.insert(rodataData.end(), rod.data.begin(), rod.data.end());
-        if (rodataData.size() % 8)
+        for (const auto &rod : fn.rodata)
         {
-            size_t pad = 8 - (rodataData.size() % 8);
-            rodataData.insert(rodataData.end(), pad, 0);
+            if (rodataSeen.count(rod.symbol))
+                continue;
+            uint64_t rodOff = rodataData.size();
+            rodataSeen[rod.symbol] = rodOff;
+            rodataSymbols.push_back({rod.symbol, rodOff});
+            rodataData.insert(rodataData.end(), rod.data.begin(), rod.data.end());
+            if (rodataData.size() % 8)
+            {
+                size_t pad = 8 - (rodataData.size() % 8);
+                rodataData.insert(rodataData.end(), pad, 0);
+            }
         }
     }
 
@@ -379,22 +408,30 @@ bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, c
 
     // ---- Now add GLOBAL symbols ----
 
-    // The function's public symbol.
+    // Public symbol for every AOT-compiled function in this object.
+    for (size_t k = 0; k < funcs.size(); ++k)
     {
+        const auto &fn = funcs[k];
+        if (symIdx.count(fn.entrySymbol))
+        {
+            err = "duplicate function symbol in ELF object: " + fn.entrySymbol;
+            return false;
+        }
         Elf64Sym s{};
-        s.st_name = strtab.intern(func.entrySymbol);
+        s.st_name = strtab.intern(fn.entrySymbol);
         s.st_info = stInfo(STB_GLOBAL, STT_FUNC);
         s.st_shndx = static_cast<uint16_t>(idx_text);
-        s.st_value = 0;     // value within .text
-        s.st_size = static_cast<uint64_t>(func.code.size());
+        s.st_value = funcOffsets[k];
+        s.st_size = static_cast<uint64_t>(fn.code.size());
         symbols.push_back(s);
-        symIdx[func.entrySymbol] = static_cast<uint32_t>(symbols.size()) - 1;
+        symIdx[fn.entrySymbol] = static_cast<uint32_t>(symbols.size()) - 1;
     }
 
-    // Undefined symbols (jit_*_helper etc.)
+    // Undefined symbols (aot_*_helper, jit_*_helper, etc.)
     // The caller (X64ObjectBackend / AOTModule) gives us a list of
     // helper symbols that the code references. We add them as
-    // STB_GLOBAL STT_NOTYPE SHN_UNDEF.
+    // STB_GLOBAL STT_NOTYPE SHN_UNDEF, skipping any symbol already
+    // defined in this object file.
     for (const auto &us : extraUndefined)
     {
         if (symIdx.count(us.name))
@@ -407,21 +444,25 @@ bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, c
         symIdx[us.name] = static_cast<uint32_t>(symbols.size()) - 1;
     }
 
-    // Build relocations (must happen after symIdx is finalized).
+    // Build relocations across all functions (must happen after symIdx is finalized).
     std::vector<Elf64Rela> relaText;
-    for (const auto &r : func.relocs)
+    for (size_t k = 0; k < funcs.size(); ++k)
     {
-        auto it = symIdx.find(r.symbol);
-        if (it == symIdx.end())
+        const auto &fn = funcs[k];
+        for (const auto &r : fn.relocs)
         {
-            err = "relocation against unknown symbol: " + r.symbol;
-            return false;
+            auto it = symIdx.find(r.symbol);
+            if (it == symIdx.end())
+            {
+                err = "relocation against unknown symbol: " + r.symbol;
+                return false;
+            }
+            Elf64Rela er{};
+            er.r_offset = funcOffsets[k] + r.offset;
+            er.r_info = rInfo(it->second, static_cast<uint32_t>(r.kind));
+            er.r_addend = r.addend;
+            relaText.push_back(er);
         }
-        Elf64Rela er{};
-        er.r_offset = r.offset;
-        er.r_info = rInfo(it->second, static_cast<uint32_t>(r.kind));
-        er.r_addend = r.addend;
-        relaText.push_back(er);
     }
 
     // Build .symtab data

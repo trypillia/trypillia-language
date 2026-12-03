@@ -75,12 +75,14 @@ struct SectionRodata
 class ElfWriter
 {
   public:
-    // Build a relocatable object file from a single function. For
-    // Phase 1 we only support one function per .o; multi-function
-    // support is straightforward (concatenate SectionText and add
-    // more public symbols) and will be added in Phase 3.
+    // Build a relocatable object file from a single function.
     static bool write(const std::string &path, const x64::BackendResult &func, const std::vector<Symbol> &extraUndefined,
                       std::string &err);
+
+    // Build a relocatable object file containing multiple functions concatenated
+    // into .text (16-byte aligned) with shared .rodata, .symtab, and .rela.text.
+    static bool write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
+                      const std::vector<Symbol> &extraUndefined, std::string &err);
 };
 
 } // namespace trypillia::aot::object
