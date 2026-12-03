@@ -218,6 +218,7 @@ InterpretResult VM::interpret(ObjFunction *function)
 #define READ_BYTE() (*frame->ip++)
 #define READ_CONSTANT() (frame->closure->function->chunk->constants[READ_BYTE()])
 #define READ_SHORT() (frame->ip += 2, (uint16_t)((frame->ip[-2] << 8) | frame->ip[-1]))
+#define READ_CONSTANT_WIDE() (frame->closure->function->chunk->constants[READ_SHORT()])
 
 InterpretResult VM::runtimeError(const std::string &message)
 {
@@ -643,7 +644,7 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSURE): {
-            VMValue funcVal = READ_CONSTANT();
+            VMValue funcVal = READ_CONSTANT_WIDE();
             auto function = funcVal.asFunction();
             auto closure = new ObjClosure(function);
             push(closure);
@@ -695,12 +696,12 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             globals[name] = pop();
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_GET_GLOBAL): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             if (globals.find(name) == globals.end())
             {
                 return runtimeError(std::string("Undefined variable '") + name + "'.");
@@ -709,7 +710,7 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_SET_GLOBAL): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             if (globals.find(name) == globals.end())
             {
                 return runtimeError(std::string("Undefined variable '") + name + "'.");
@@ -787,12 +788,12 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_CLASS): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             push(new ObjClass(name));
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             auto klass = new ObjClass(name);
             klass->isAbstract = true;
             push(klass);
@@ -834,7 +835,7 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_GET_SUPER): {
-            std::string methodName = READ_CONSTANT().asString()->flatten();
+            std::string methodName = READ_CONSTANT_WIDE().asString()->flatten();
             VMValue superclassVal = pop();
             VMValue receiverVal = pop();
             auto superclass = superclassVal.asClass();
@@ -851,7 +852,7 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_METHOD): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             VMValue methodVal = pop();
             VMValue classVal = peek(0);
             auto method = methodVal;
@@ -860,7 +861,7 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             VMValue methodVal = pop();
             VMValue classVal = peek(0);
             auto method = methodVal;
@@ -873,7 +874,7 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_STATIC_METHOD): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             VMValue methodVal = pop();
             VMValue classVal = peek(0);
             auto klass = classVal.asClass();
@@ -881,7 +882,7 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             VMAccessModifier modifier = static_cast<VMAccessModifier>(READ_BYTE());
             VMValue classVal = peek(0);
             auto klass = classVal.asClass();
@@ -889,13 +890,13 @@ InterpretResult VM::run(int targetFrameDepth)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_PROPERTY_GET): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             if (!executePropertyGet(name))
                 return InterpretResult::INTERPRET_RUNTIME_ERROR;
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_PROPERTY_SET): {
-            std::string name = READ_CONSTANT().asString()->flatten();
+            std::string name = READ_CONSTANT_WIDE().asString()->flatten();
             VMValue value = pop();
             VMValue instanceVal = pop();
             std::string callerClass = frame->closure ? frame->closure->function->enclosingClassName : "";

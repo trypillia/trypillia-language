@@ -208,6 +208,18 @@ class CompilerVisitor : public ASTVisitor
         emitByte(byte2);
     }
 
+    void emitOpConstant16(OpCode op, int index)
+    {
+        if (index < 0 || index > 65535)
+        {
+            ErrorHandling::reportError("Too many constants in one chunk (max 65535).");
+            index = 0;
+        }
+        emitByte(static_cast<uint8_t>(op));
+        emitByte(static_cast<uint8_t>((index >> 8) & 0xff));
+        emitByte(static_cast<uint8_t>(index & 0xff));
+    }
+
     void emitConstantIndex(int index)
     {
         if (index <= 255)
@@ -392,8 +404,7 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->name.lexeme))));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(node->name.lexeme)));
         }
     }
     void visit(AssignExpr *node) override
@@ -411,8 +422,7 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_SET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->name.lexeme))));
+            emitOpConstant16(OpCode::OP_SET_GLOBAL, chunk->addConstant(resolveName(node->name.lexeme)));
         }
     }
     void visit(CompoundAssignExpr *node) override
@@ -429,8 +439,7 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->name.lexeme))));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(node->name.lexeme)));
         }
 
         node->value->accept(this);
@@ -463,8 +472,7 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_SET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->name.lexeme))));
+            emitOpConstant16(OpCode::OP_SET_GLOBAL, chunk->addConstant(resolveName(node->name.lexeme)));
         }
     }
     void visit(CallExpr *node) override
@@ -496,8 +504,7 @@ class CompilerVisitor : public ASTVisitor
             {
                 actualName = currentNamespace + "." + actualName;
             }
-            emitBytes(static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(actualName)));
+            emitOpConstant16(OpCode::OP_DEFINE_GLOBAL, chunk->addConstant(actualName));
         }
     }
     void visit(BlockStmt *node) override
@@ -721,8 +728,7 @@ class CompilerVisitor : public ASTVisitor
         {
             uint8_t slot = static_cast<uint8_t>(locals.size() - 1);
             emitBytes(static_cast<uint8_t>(OpCode::OP_GET_LOCAL), slot);
-            emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_GET),
-                      static_cast<uint8_t>(chunk->addConstant("destroy")));
+            emitOpConstant16(OpCode::OP_PROPERTY_GET, chunk->addConstant("destroy"));
             emitBytes(static_cast<uint8_t>(OpCode::OP_CALL), 0);
             emitByte(static_cast<uint8_t>(OpCode::OP_POP));
         }
@@ -753,7 +759,7 @@ class CompilerVisitor : public ASTVisitor
         funcCompiler.emitBytes(static_cast<uint8_t>(OpCode::OP_NIL), static_cast<uint8_t>(OpCode::OP_RETURN));
         func->chunk->initCoverage();
         func->upvalueCount = static_cast<int>(funcCompiler.upvalues.size());
-        emitBytes(static_cast<uint8_t>(OpCode::OP_CLOSURE), static_cast<uint8_t>(chunk->addConstant(func)));
+        emitOpConstant16(OpCode::OP_CLOSURE, chunk->addConstant(func));
         for (const auto &upval : funcCompiler.upvalues)
         {
             emitByte(upval.isLocal ? 1 : 0);
@@ -807,25 +813,21 @@ class CompilerVisitor : public ASTVisitor
                 break;
             }
         }
-        emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                  static_cast<uint8_t>(chunk->addConstant(currentParentName)));
-        emitBytes(static_cast<uint8_t>(OpCode::OP_GET_SUPER),
-                  static_cast<uint8_t>(chunk->addConstant(node->method.lexeme)));
+        emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(currentParentName));
+        emitOpConstant16(OpCode::OP_GET_SUPER, chunk->addConstant(node->method.lexeme));
     }
     void visit(GetExpr *node) override
     {
         currentLine = node->name.line;
         node->object->accept(this);
-        emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_GET),
-                  static_cast<uint8_t>(chunk->addConstant(node->name.lexeme)));
+        emitOpConstant16(OpCode::OP_PROPERTY_GET, chunk->addConstant(node->name.lexeme));
     }
     void visit(SetExpr *node) override
     {
         currentLine = node->name.line;
         node->object->accept(this);
         node->value->accept(this);
-        emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_SET),
-                  static_cast<uint8_t>(chunk->addConstant(node->name.lexeme)));
+        emitOpConstant16(OpCode::OP_PROPERTY_SET, chunk->addConstant(node->name.lexeme));
     }
     void visit(PostfixExpr *node) override
     {
@@ -843,10 +845,8 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->name.lexeme))));
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->name.lexeme))));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(node->name.lexeme)));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(node->name.lexeme)));
         }
 
         emitConstantIndex(chunk->addConstant(1.0));
@@ -870,8 +870,7 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_SET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->name.lexeme))));
+            emitOpConstant16(OpCode::OP_SET_GLOBAL, chunk->addConstant(resolveName(node->name.lexeme)));
         }
         emitByte(static_cast<uint8_t>(OpCode::OP_POP));
     }
@@ -956,23 +955,21 @@ class CompilerVisitor : public ASTVisitor
         func->chunk->initCoverage();
         func->upvalueCount = static_cast<int>(funcCompiler.upvalues.size());
 
-        emitBytes(static_cast<uint8_t>(OpCode::OP_CLOSURE), static_cast<uint8_t>(chunk->addConstant(func)));
+        emitOpConstant16(OpCode::OP_CLOSURE, chunk->addConstant(func));
         for (const auto &upval : funcCompiler.upvalues)
         {
             emitByte(upval.isLocal ? 1 : 0);
             emitByte(upval.index);
         }
 
-        emitBytes(static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL), static_cast<uint8_t>(chunk->addConstant(actualName)));
+        emitOpConstant16(OpCode::OP_DEFINE_GLOBAL, chunk->addConstant(actualName));
     }
     void visit(FieldDeclNode *node) override
     {
         if (!currentClassName.empty())
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(currentClassName))));
-            emitBytes(static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER),
-                      static_cast<uint8_t>(chunk->addConstant(node->name)));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(currentClassName)));
+            emitOpConstant16(OpCode::OP_FIELD_MODIFIER, chunk->addConstant(node->name));
             emitByte(static_cast<uint8_t>(getVMAccessModifier(node->accessModifier)));
             emitByte(static_cast<uint8_t>(OpCode::OP_POP));
         }
@@ -1036,8 +1033,7 @@ class CompilerVisitor : public ASTVisitor
                 {
                     funcCompiler.emitByte(static_cast<uint8_t>(OpCode::OP_NIL));
                 }
-                funcCompiler.emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_SET),
-                                       static_cast<uint8_t>(funcCompiler.chunk->addConstant(field->name)));
+                funcCompiler.emitOpConstant16(OpCode::OP_PROPERTY_SET, funcCompiler.chunk->addConstant(field->name));
                 funcCompiler.emitByte(static_cast<uint8_t>(OpCode::OP_POP));
             }
         }
@@ -1061,7 +1057,7 @@ class CompilerVisitor : public ASTVisitor
         func->chunk->initCoverage();
         func->upvalueCount = static_cast<int>(funcCompiler.upvalues.size());
 
-        emitBytes(static_cast<uint8_t>(OpCode::OP_CLOSURE), static_cast<uint8_t>(chunk->addConstant(func)));
+        emitOpConstant16(OpCode::OP_CLOSURE, chunk->addConstant(func));
         for (const auto &upval : funcCompiler.upvalues)
         {
             emitByte(upval.isLocal ? 1 : 0);
@@ -1070,17 +1066,15 @@ class CompilerVisitor : public ASTVisitor
 
         if (node->isStatic)
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_STATIC_METHOD),
-                      static_cast<uint8_t>(chunk->addConstant(node->name)));
+            emitOpConstant16(OpCode::OP_STATIC_METHOD, chunk->addConstant(node->name));
         }
         else if (node->isAbstract)
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD),
-                      static_cast<uint8_t>(chunk->addConstant(node->name)));
+            emitOpConstant16(OpCode::OP_ABSTRACT_METHOD, chunk->addConstant(node->name));
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_METHOD), static_cast<uint8_t>(chunk->addConstant(node->name)));
+            emitOpConstant16(OpCode::OP_METHOD, chunk->addConstant(node->name));
         }
     }
 
@@ -1098,38 +1092,32 @@ class CompilerVisitor : public ASTVisitor
 
         if (node->isAbstract)
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS),
-                      static_cast<uint8_t>(chunk->addConstant(actualName)));
+            emitOpConstant16(OpCode::OP_ABSTRACT_CLASS, chunk->addConstant(actualName));
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_CLASS), static_cast<uint8_t>(chunk->addConstant(actualName)));
+            emitOpConstant16(OpCode::OP_CLASS, chunk->addConstant(actualName));
         }
-        emitBytes(static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL), static_cast<uint8_t>(chunk->addConstant(actualName)));
+        emitOpConstant16(OpCode::OP_DEFINE_GLOBAL, chunk->addConstant(actualName));
 
         if (!node->parentName.empty())
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(actualName)));
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(currentParentName)));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(actualName));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(currentParentName));
             emitByte(static_cast<uint8_t>(OpCode::OP_INHERIT));
         }
 
         for (auto &traitName : node->interfaceNames)
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(actualName)));
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(traitName))));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(actualName));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(traitName)));
             emitByte(static_cast<uint8_t>(OpCode::OP_MIXIN));
         }
 
-        emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL), static_cast<uint8_t>(chunk->addConstant(actualName)));
+        emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(actualName));
         for (auto field : node->fields)
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER),
-                      static_cast<uint8_t>(chunk->addConstant(field->name)));
+            emitOpConstant16(OpCode::OP_FIELD_MODIFIER, chunk->addConstant(field->name));
             emitByte(static_cast<uint8_t>(getVMAccessModifier(field->accessModifier)));
         }
         bool hasInit = false;
@@ -1163,10 +1151,10 @@ class CompilerVisitor : public ASTVisitor
         {
             actualName = currentNamespace + "." + actualName;
         }
-        emitBytes(static_cast<uint8_t>(OpCode::OP_CLASS), static_cast<uint8_t>(chunk->addConstant(actualName)));
-        emitBytes(static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL), static_cast<uint8_t>(chunk->addConstant(actualName)));
+        emitOpConstant16(OpCode::OP_CLASS, chunk->addConstant(actualName));
+        emitOpConstant16(OpCode::OP_DEFINE_GLOBAL, chunk->addConstant(actualName));
 
-        emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL), static_cast<uint8_t>(chunk->addConstant(actualName)));
+        emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(actualName));
         for (auto &method : node->methods)
         {
             compileMethod(method, nullptr);
@@ -1180,10 +1168,10 @@ class CompilerVisitor : public ASTVisitor
         {
             actualName = currentNamespace + "." + actualName;
         }
-        emitBytes(static_cast<uint8_t>(OpCode::OP_CLASS), static_cast<uint8_t>(chunk->addConstant(actualName)));
-        emitBytes(static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL), static_cast<uint8_t>(chunk->addConstant(actualName)));
+        emitOpConstant16(OpCode::OP_CLASS, chunk->addConstant(actualName));
+        emitOpConstant16(OpCode::OP_DEFINE_GLOBAL, chunk->addConstant(actualName));
 
-        emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL), static_cast<uint8_t>(chunk->addConstant(actualName)));
+        emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(actualName));
         for (auto &method : node->methods)
         {
             compileMethod(method);
@@ -1199,11 +1187,9 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->className.lexeme))));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(node->className.lexeme)));
         }
-        emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_GET),
-                  static_cast<uint8_t>(chunk->addConstant(node->memberName.lexeme)));
+        emitOpConstant16(OpCode::OP_PROPERTY_GET, chunk->addConstant(node->memberName.lexeme));
     }
     void visit(StaticCallExpr *node) override
     {
@@ -1214,11 +1200,9 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->className.lexeme))));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(node->className.lexeme)));
         }
-        emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_GET),
-                  static_cast<uint8_t>(chunk->addConstant(node->memberName.lexeme)));
+        emitOpConstant16(OpCode::OP_PROPERTY_GET, chunk->addConstant(node->memberName.lexeme));
 
         for (auto &argExpr : node->arguments)
         {
@@ -1236,11 +1220,9 @@ class CompilerVisitor : public ASTVisitor
         }
         else
         {
-            emitBytes(static_cast<uint8_t>(OpCode::OP_GET_GLOBAL),
-                      static_cast<uint8_t>(chunk->addConstant(resolveName(node->className.lexeme))));
+            emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(node->className.lexeme)));
         }
-        emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_SET),
-                  static_cast<uint8_t>(chunk->addConstant(node->memberName.lexeme)));
+        emitOpConstant16(OpCode::OP_PROPERTY_SET, chunk->addConstant(node->memberName.lexeme));
     }
     void loadModuleFile(const std::string &filename)
     {
@@ -1275,7 +1257,7 @@ class CompilerVisitor : public ASTVisitor
         modFunc->chunk->initCoverage();
 
         int idx = chunk->addConstant(modFunc);
-        emitBytes(static_cast<uint8_t>(OpCode::OP_CLOSURE), static_cast<uint8_t>(idx));
+        emitOpConstant16(OpCode::OP_CLOSURE, idx);
         emitBytes(static_cast<uint8_t>(OpCode::OP_CALL), 0);
         emitByte(static_cast<uint8_t>(OpCode::OP_POP));
     }

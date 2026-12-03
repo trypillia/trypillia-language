@@ -92,23 +92,15 @@ static size_t instructionSize(const Chunk *c, size_t i)
     uint8_t op = c->code[i];
     switch (static_cast<OpCode>(op))
     {
+    case OpCode::OP_FIELD_MODIFIER:
+        return 4;
     case OpCode::OP_CONSTANT_WIDE:
     case OpCode::OP_JUMP:
     case OpCode::OP_JUMP_IF_FALSE:
     case OpCode::OP_LOOP:
-    case OpCode::OP_FIELD_MODIFIER:
-        return 3;
-    case OpCode::OP_CONSTANT:
-    case OpCode::OP_GET_LOCAL:
-    case OpCode::OP_SET_LOCAL:
     case OpCode::OP_GET_GLOBAL:
     case OpCode::OP_DEFINE_GLOBAL:
     case OpCode::OP_SET_GLOBAL:
-    case OpCode::OP_GET_UPVALUE:
-    case OpCode::OP_SET_UPVALUE:
-    case OpCode::OP_CALL:
-    case OpCode::OP_BUILD_LIST:
-    case OpCode::OP_BUILD_MAP:
     case OpCode::OP_CLASS:
     case OpCode::OP_ABSTRACT_CLASS:
     case OpCode::OP_GET_SUPER:
@@ -117,14 +109,23 @@ static size_t instructionSize(const Chunk *c, size_t i)
     case OpCode::OP_METHOD:
     case OpCode::OP_ABSTRACT_METHOD:
     case OpCode::OP_STATIC_METHOD:
+        return 3;
+    case OpCode::OP_CONSTANT:
+    case OpCode::OP_GET_LOCAL:
+    case OpCode::OP_SET_LOCAL:
+    case OpCode::OP_GET_UPVALUE:
+    case OpCode::OP_SET_UPVALUE:
+    case OpCode::OP_CALL:
+    case OpCode::OP_BUILD_LIST:
+    case OpCode::OP_BUILD_MAP:
         return 2;
     case OpCode::OP_CLOSURE: {
-        if (i + 1 >= c->code.size())
+        if (i + 2 >= c->code.size())
             return 1;
-        uint8_t idx = c->code[i + 1];
+        uint16_t idx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
         if (idx >= c->constants.size() || !c->constants[idx].isFunction() || !c->constants[idx].asFunction())
-            return 2;
-        return 2 + 2 * static_cast<size_t>(c->constants[idx].asFunction()->upvalueCount);
+            return 3;
+        return 3 + 2 * static_cast<size_t>(c->constants[idx].asFunction()->upvalueCount);
     }
     default:
         return 1;
@@ -171,12 +172,12 @@ bool IRLowering::collectReachableFunctions(ObjFunction *root, std::vector<ObjFun
             uint8_t op = c->code[i];
             if (op == static_cast<uint8_t>(OpCode::OP_CLOSURE))
             {
-                if (i + 1 >= c->code.size())
+                if (i + 2 >= c->code.size())
                 {
                     outError = "truncated OP_CLOSURE bytecode";
                     return false;
                 }
-                uint8_t constIdx = c->code[i + 1];
+                uint16_t constIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
                 if (constIdx >= c->constants.size() || !c->constants[constIdx].isFunction() ||
                     !c->constants[constIdx].asFunction())
                 {
@@ -238,10 +239,10 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         }
         else if (op == static_cast<uint8_t>(OpCode::OP_CLOSURE))
         {
-            uint8_t idx = c->code[i + 1];
+            uint16_t idx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
             VMValue fv = c->constants[idx];
             int upvalueCount = fv.asFunction()->upvalueCount;
-            const uint8_t *upvalueBytes = &c->code[i + 2];
+            const uint8_t *upvalueBytes = &c->code[i + 3];
             for (int j = 0; j < upvalueCount; j++)
             {
                 if (upvalueBytes[j * 2])
@@ -375,7 +376,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_GET_GLOBAL): {
-            uint8_t constantIdx = c->code[++i];
+            uint16_t constantIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             VMValue constant = c->constants[constantIdx];
             if (sp >= 256)
             {
@@ -744,7 +746,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         }
 
         case static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL): {
-            uint8_t constantIdx = c->code[++i];
+            uint16_t constantIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             VMValue constant = c->constants[constantIdx];
             const std::string &name = constant.asString()->flatten();
             int strIdx = out.addStringConstant(name);
@@ -760,7 +763,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_SET_GLOBAL): {
-            uint8_t constantIdx = c->code[++i];
+            uint16_t constantIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             VMValue constant = c->constants[constantIdx];
             const std::string &name = constant.asString()->flatten();
             int strIdx = out.addStringConstant(name);
@@ -822,7 +826,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSURE): {
-            uint8_t constIdx = c->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             if (constIdx >= c->constants.size() || !c->constants[constIdx].isFunction() ||
                 !c->constants[constIdx].asFunction())
             {
@@ -964,7 +969,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         }
         case static_cast<uint8_t>(OpCode::OP_CLASS):
         case static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS): {
-            uint8_t nameIdx = c->code[++i];
+            uint16_t nameIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             if (sp >= 256)
             {
                 outError = "stack overflow at OP_CLASS";
@@ -1003,7 +1009,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER): {
-            uint8_t nameIdx = c->code[++i];
+            uint16_t nameIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             uint8_t mod = c->code[++i];
             if (sp < 1)
             {
@@ -1023,7 +1030,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         case static_cast<uint8_t>(OpCode::OP_METHOD):
         case static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD):
         case static_cast<uint8_t>(OpCode::OP_STATIC_METHOD): {
-            uint8_t nameIdx = c->code[++i];
+            uint16_t nameIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             if (sp < 2)
             {
                 outError = "stack underflow at OP_METHOD";
@@ -1044,7 +1052,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_PROPERTY_GET): {
-            uint8_t nameIdx = c->code[++i];
+            uint16_t nameIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             if (sp < 1)
             {
                 outError = "stack underflow at OP_PROPERTY_GET";
@@ -1062,7 +1071,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_PROPERTY_SET): {
-            uint8_t nameIdx = c->code[++i];
+            uint16_t nameIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             if (sp < 2)
             {
                 outError = "stack underflow at OP_PROPERTY_SET";
@@ -1082,7 +1092,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_GET_SUPER): {
-            uint8_t nameIdx = c->code[++i];
+            uint16_t nameIdx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            i += 2;
             if (sp < 2)
             {
                 outError = "stack underflow at OP_GET_SUPER";

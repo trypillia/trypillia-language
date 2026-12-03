@@ -66,36 +66,39 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
                 maxLocal = slot;
             i += 2;
         }
-        else if (op == static_cast<uint8_t>(OpCode::OP_CONSTANT_WIDE))
+        else if (op == static_cast<uint8_t>(OpCode::OP_CONSTANT_WIDE) ||
+                 op == static_cast<uint8_t>(OpCode::OP_GET_GLOBAL) ||
+                 op == static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL) ||
+                 op == static_cast<uint8_t>(OpCode::OP_SET_GLOBAL) ||
+                 op == static_cast<uint8_t>(OpCode::OP_PROPERTY_GET) ||
+                 op == static_cast<uint8_t>(OpCode::OP_PROPERTY_SET) ||
+                 op == static_cast<uint8_t>(OpCode::OP_CLASS) ||
+                 op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS) ||
+                 op == static_cast<uint8_t>(OpCode::OP_GET_SUPER) ||
+                 op == static_cast<uint8_t>(OpCode::OP_METHOD) ||
+                 op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD) ||
+                 op == static_cast<uint8_t>(OpCode::OP_STATIC_METHOD))
         {
             i += 3;
         }
-        else if (op == static_cast<uint8_t>(OpCode::OP_CONSTANT) || op == static_cast<uint8_t>(OpCode::OP_GET_GLOBAL) ||
-                 op == static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL) ||
-                 op == static_cast<uint8_t>(OpCode::OP_SET_GLOBAL) || op == static_cast<uint8_t>(OpCode::OP_CALL) ||
+        else if (op == static_cast<uint8_t>(OpCode::OP_CONSTANT) || op == static_cast<uint8_t>(OpCode::OP_CALL) ||
                  op == static_cast<uint8_t>(OpCode::OP_BUILD_LIST) ||
                  op == static_cast<uint8_t>(OpCode::OP_BUILD_MAP) ||
-                 op == static_cast<uint8_t>(OpCode::OP_PROPERTY_GET) ||
-                 op == static_cast<uint8_t>(OpCode::OP_PROPERTY_SET) ||
                  op == static_cast<uint8_t>(OpCode::OP_GET_UPVALUE) ||
-                 op == static_cast<uint8_t>(OpCode::OP_SET_UPVALUE) || op == static_cast<uint8_t>(OpCode::OP_CLASS) ||
-                 op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS) ||
-                 op == static_cast<uint8_t>(OpCode::OP_GET_SUPER) || op == static_cast<uint8_t>(OpCode::OP_METHOD) ||
-                 op == static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD) ||
-                 op == static_cast<uint8_t>(OpCode::OP_STATIC_METHOD))
+                 op == static_cast<uint8_t>(OpCode::OP_SET_UPVALUE))
         {
             i += 2;
         }
         else if (op == static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER))
         {
-            i += 3;
+            i += 4;
         }
         else if (op == static_cast<uint8_t>(OpCode::OP_CLOSURE))
         {
-            uint8_t constIdx = function->chunk->code[i + 1];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
             VMValue funcVal = function->chunk->constants[constIdx];
             int upvalueCount = funcVal.asFunction()->upvalueCount;
-            const uint8_t *upvalueBytes = &function->chunk->code[i + 2];
+            const uint8_t *upvalueBytes = &function->chunk->code[i + 3];
             for (int j = 0; j < upvalueCount; j++)
             {
                 if (upvalueBytes[j * 2])
@@ -103,7 +106,7 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
                     capturedLocals.insert(upvalueBytes[j * 2 + 1]);
                 }
             }
-            i += 2 + 2 * upvalueCount;
+            i += 3 + 2 * upvalueCount;
         }
         else
         {
@@ -196,7 +199,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_GET_GLOBAL): {
-            uint8_t constantIdx = function->chunk->code[++i];
+            uint16_t constantIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constantIdx];
             if (sp >= 256)
                 return (printf("JIT Abort at line %d\n", __LINE__), nullptr);
@@ -630,7 +634,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             sp++;
             break;
         case static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             flushTos(sp);
@@ -639,7 +644,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_SET_GLOBAL): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             flushTos(sp);
@@ -674,7 +680,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSURE): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             int upvalueCount = constant.asFunction()->upvalueCount;
             const uint8_t *upvalueBytes = &function->chunk->code[i + 1];
@@ -725,7 +732,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_CLASS): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             flushTos(sp);
@@ -735,7 +743,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_ABSTRACT_CLASS): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             flushTos(sp);
@@ -761,7 +770,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_GET_SUPER): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             if (sp < 2)
@@ -773,7 +783,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_PROPERTY_GET): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             if (sp < 1)
@@ -784,7 +795,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_PROPERTY_SET): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             if (sp < 2)
@@ -796,7 +808,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_METHOD): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             if (sp < 2)
@@ -807,7 +820,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_ABSTRACT_METHOD): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             if (sp < 2)
@@ -818,7 +832,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_STATIC_METHOD): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
             if (sp < 2)
@@ -829,7 +844,8 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_FIELD_MODIFIER): {
-            uint8_t constIdx = function->chunk->code[++i];
+            uint16_t constIdx = (static_cast<uint16_t>(function->chunk->code[i + 1]) << 8) | function->chunk->code[i + 2];
+            i += 2;
             uint8_t modifier = function->chunk->code[++i];
             VMValue constant = function->chunk->constants[constIdx];
             const std::string &name = constant.asString()->flatten();
