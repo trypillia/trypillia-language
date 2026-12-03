@@ -1000,6 +1000,21 @@ class LoadStmt : public StmtNode
     void accept(ASTVisitor *visitor) override;
 };
 
+class ImportStmt : public StmtNode
+{
+  public:
+    Token keywordImport;
+    Token filename;
+    Token semicolon;
+
+    ImportStmt(Token keywordImport, Token filename, Token semicolon)
+        : keywordImport(keywordImport), filename(filename), semicolon(semicolon)
+    {
+    }
+
+    void accept(ASTVisitor *visitor) override;
+};
+
 class NamespaceStmt : public StmtNode
 {
   public:
@@ -1077,6 +1092,7 @@ class ASTVisitor
     virtual void visit(StaticCallExpr *node) = 0;
     virtual void visit(StaticSetExpr *node) = 0;
     virtual void visit(LoadStmt *node) = 0;
+    virtual void visit(ImportStmt *node) = 0;
     virtual void visit(DictExpr *node) = 0;
     virtual void visit(NamespaceStmt *node) = 0;
     virtual void visit(UseStmt *node) = 0;

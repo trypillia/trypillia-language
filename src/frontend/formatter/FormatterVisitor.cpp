@@ -675,6 +675,14 @@ void FormatterVisitor::visit(LoadStmt *node)
     printToken(node->semicolon);
     printNewline();
 }
+void FormatterVisitor::visit(ImportStmt *node)
+{
+    printToken(node->keywordImport);
+    printSpace();
+    printToken(node->filename);
+    printToken(node->semicolon);
+    printNewline();
+}
 void FormatterVisitor::visit(DictExpr *node)
 {
     printToken(node->leftBrace);

@@ -192,6 +192,11 @@ void LoadStmt::accept(ASTVisitor *visitor)
     visitor->visit(this);
 }
 
+void ImportStmt::accept(ASTVisitor *visitor)
+{
+    visitor->visit(this);
+}
+
 void DictExpr::accept(ASTVisitor *visitor)
 {
     visitor->visit(this);

@@ -1,0 +1,13 @@
+import "fixtures/import_value.try";
+
+describe("import statement", fn() {
+    it("loads file via import", fn() {
+        assertEq(importedValue(), 42);
+    });
+
+    it("deduplicates by canonical path", fn() {
+        import "fixtures/import_counter.try";
+        import "fixtures/import_counter.try";
+        assertEq(importCounter(), 1);
+    });
+});

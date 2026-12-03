@@ -1,12 +1,12 @@
 #include "BytecodeCompiler.h"
 
-#include <filesystem>
-#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
+#include <unordered_set>
 
 #include "../../frontend/lexer/Lexer.h"
+#include "../../frontend/module/ModuleLoader.h"
 #include "../../frontend/parser/Parser.h"
 #include "../../frontend/symbol/SymbolTable.h"
 #include "../../native/StdLib.h"
@@ -14,6 +14,9 @@
 
 class CompilerVisitor : public ASTVisitor
 {
+  public:
+    std::unordered_set<std::string> *loadedModules = nullptr;
+
   private:
     Chunk *chunk;
     std::string compiler_filename;
@@ -187,6 +190,7 @@ class CompilerVisitor : public ASTVisitor
     {
         if (enc)
         {
+            this->loadedModules = enc->loadedModules;
             this->currentNamespace = enc->currentNamespace;
             this->useAliases = enc->useAliases;
         }
@@ -1238,70 +1242,52 @@ class CompilerVisitor : public ASTVisitor
         emitBytes(static_cast<uint8_t>(OpCode::OP_PROPERTY_SET),
                   static_cast<uint8_t>(chunk->addConstant(node->memberName.lexeme)));
     }
-    void visit(LoadStmt *node) override
+    void loadModuleFile(const std::string &filename)
     {
-        std::string path = node->filename.lexeme;
-        if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+        std::unordered_set<std::string> localModules;
+        auto &modules = loadedModules ? *loadedModules : localModules;
+        ModuleLoadResult result = ModuleLoader().load(filename, compiler_filename, modules);
+        if (!result.ok)
         {
-            path = path.substr(1, path.size() - 2);
-        }
-
-        // Resolve relative to the current file
-        if (!path.empty() && path.front() != '/')
-        {
-            size_t slashPos = compiler_filename.find_last_of('/');
-            if (slashPos != std::string::npos)
+            if (!result.error.empty())
             {
-                path = compiler_filename.substr(0, slashPos + 1) + path;
+                std::cerr << "Compile error: " << result.error << std::endl;
             }
+            return;
         }
-
-        std::ifstream file(path);
-        if (!file.is_open())
+        if (result.alreadyLoaded || !result.ast)
         {
-            // Fallback to <cwd>/lib/<path>
-            std::string cwd = std::filesystem::current_path().string();
-            std::string libPath = cwd + "/lib/" + path.substr(path.find_last_of('/') + 1);
-            file.open(libPath);
-            if (file.is_open())
-            {
-                path = libPath;
-            }
-        }
-
-        if (!file.is_open())
-        {
-            std::cerr << "Compile error: Could not load file '" << path << "'" << std::endl;
             return;
         }
 
-        std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string old_fname = compiler_filename;
+        std::string old_namespace = currentNamespace;
+        std::map<std::string, std::string> old_useAliases = useAliases;
+        int old_scopeDepth = scopeDepth;
+        size_t old_localsSize = locals.size();
+        size_t old_upvaluesSize = upvalues.size();
+        size_t old_loopsSize = loops.size();
+        compiler_filename = result.canonicalPath;
+        scopeDepth = 0;
+        result.ast->accept(this);
+        delete result.ast;
+        compiler_filename = old_fname;
+        currentNamespace = old_namespace;
+        useAliases = old_useAliases;
+        scopeDepth = old_scopeDepth;
+        locals.resize(old_localsSize);
+        upvalues.resize(old_upvaluesSize);
+        loops.resize(old_loopsSize);
+    }
 
-        Lexer lexer(source);
-        Parser parser(lexer);
-        ASTNode *ast = parser.parse();
+    void visit(LoadStmt *node) override
+    {
+        loadModuleFile(node->filename.lexeme);
+    }
 
-        if (ast)
-        {
-            std::string old_fname = compiler_filename;
-            std::string old_namespace = currentNamespace;
-            std::map<std::string, std::string> old_useAliases = useAliases;
-            int old_scopeDepth = scopeDepth;
-            size_t old_localsSize = locals.size();
-            size_t old_upvaluesSize = upvalues.size();
-            size_t old_loopsSize = loops.size();
-            compiler_filename = path;
-            scopeDepth = 0;
-            ast->accept(this);
-            delete ast;
-            compiler_filename = old_fname;
-            currentNamespace = old_namespace;
-            useAliases = old_useAliases;
-            scopeDepth = old_scopeDepth;
-            locals.resize(old_localsSize);
-            upvalues.resize(old_upvaluesSize);
-            loops.resize(old_loopsSize);
-        }
+    void visit(ImportStmt *node) override
+    {
+        loadModuleFile(node->filename.lexeme);
     }
 
     void visit(DictExpr *node) override
@@ -1337,7 +1323,9 @@ ObjFunction *Compiler::compile(ASTNode *ast, SymbolTable *globals)
     script->chunk = new Chunk();
     script->filename = currentFilename;
 
+    std::unordered_set<std::string> loadedModules;
     CompilerVisitor visitor(script->chunk, currentFilename, globals);
+    visitor.loadedModules = &loadedModules;
     ast->accept(&visitor);
 
     visitor.emitBytes(static_cast<uint8_t>(OpCode::OP_NIL), static_cast<uint8_t>(OpCode::OP_RETURN));

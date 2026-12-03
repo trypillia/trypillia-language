@@ -93,7 +93,19 @@ StmtNode *Parser::loadStatement()
     consume(TokenType::STRING);
     Token semicolon = currentToken;
     consume(TokenType::SEMICOLON);
+    ErrorHandling::reportWarning("`load` is deprecated; use `import` instead at line " +
+                                 std::to_string(keywordLoad.line));
     return new LoadStmt(keywordLoad, filename, semicolon);
+}
+
+StmtNode *Parser::importStatement()
+{
+    Token keywordImport = previousToken;
+    Token filename = currentToken;
+    consume(TokenType::STRING);
+    Token semicolon = currentToken;
+    consume(TokenType::SEMICOLON);
+    return new ImportStmt(keywordImport, filename, semicolon);
 }
 
 StmtNode *Parser::block()
@@ -409,6 +421,11 @@ StmtNode *Parser::statement()
     if (match(TokenType::LOAD))
     {
         return loadStatement();
+    }
+
+    if (match(TokenType::IMPORT))
+    {
+        return importStatement();
     }
 
     if (match(TokenType::WHILE))
