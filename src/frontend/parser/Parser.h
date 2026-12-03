@@ -91,6 +91,7 @@ class Parser
     StmtNode *statement();
     StmtNode *expressionStatement();
     StmtNode *loadStatement();
+    StmtNode *importStatement();
     StmtNode *block();
     StmtNode *ifStatement();
     StmtNode *whileStatement();

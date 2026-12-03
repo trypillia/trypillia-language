@@ -96,6 +96,16 @@ StmtNode *Parser::loadStatement()
     return new LoadStmt(keywordLoad, filename, semicolon);
 }
 
+StmtNode *Parser::importStatement()
+{
+    Token keywordImport = previousToken;
+    Token filename = currentToken;
+    consume(TokenType::STRING);
+    Token semicolon = currentToken;
+    consume(TokenType::SEMICOLON);
+    return new ImportStmt(keywordImport, filename, semicolon);
+}
+
 StmtNode *Parser::block()
 {
     Token leftBrace = previousToken;
