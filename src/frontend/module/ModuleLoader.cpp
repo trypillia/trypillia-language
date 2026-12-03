@@ -1,0 +1,75 @@
+#include "ModuleLoader.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+#include "../lexer/Lexer.h"
+#include "../parser/Parser.h"
+
+std::string ModuleLoader::stripQuotes(const std::string &filename)
+{
+    if (filename.size() >= 2 && filename.front() == '"' && filename.back() == '"')
+    {
+        return filename.substr(1, filename.size() - 2);
+    }
+    return filename;
+}
+
+std::string ModuleLoader::resolvePath(const std::string &filename, const std::string &currentFile)
+{
+    std::string path = stripQuotes(filename);
+    if (!path.empty() && path.front() != '/')
+    {
+        size_t slashPos = currentFile.find_last_of('/');
+        if (slashPos != std::string::npos)
+        {
+            path = currentFile.substr(0, slashPos + 1) + path;
+        }
+    }
+
+    std::ifstream file(path);
+    if (!file.is_open())
+    {
+        std::string cwd = std::filesystem::current_path().string();
+        std::string libPath = cwd + "/lib/" + path.substr(path.find_last_of('/') + 1);
+        std::ifstream libFile(libPath);
+        if (libFile.is_open())
+        {
+            return libPath;
+        }
+    }
+    return path;
+}
+
+ModuleLoadResult ModuleLoader::load(const std::string &filename, const std::string &currentFile)
+{
+    ModuleLoadResult result;
+    std::string path = resolvePath(filename, currentFile);
+
+    std::ifstream file(path);
+    if (!file.is_open())
+    {
+        result.error = "Could not load file '" + stripQuotes(filename) + "'";
+        return result;
+    }
+
+    result.canonicalPath = std::filesystem::weakly_canonical(path).string();
+    if (!loadedModules.insert(result.canonicalPath).second)
+    {
+        result.ok = true;
+        result.alreadyLoaded = true;
+        return result;
+    }
+
+    result.source.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    Lexer lexer(result.source);
+    Parser parser(lexer);
+    result.ast = parser.parse();
+    result.ok = result.ast != nullptr;
+    if (!result.ok)
+    {
+        result.error = "Parse error in '" + stripQuotes(filename) + "'";
+    }
+    return result;
+}
