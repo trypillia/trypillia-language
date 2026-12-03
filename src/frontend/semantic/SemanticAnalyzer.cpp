@@ -516,15 +516,14 @@ class SemanticVisitor : public ASTVisitor
     {
     }
 
-    void visit(LoadStmt *node) override
+    void loadModuleFile(const std::string &filename)
     {
-        std::string path = node->filename.lexeme;
+        std::string path = filename;
         if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
         {
             path = path.substr(1, path.size() - 2);
         }
 
-        // Resolve relative to the current file
         if (!path.empty() && path.front() != '/')
         {
             size_t slashPos = currentFilename.find_last_of('/');
@@ -542,7 +541,6 @@ class SemanticVisitor : public ASTVisitor
         std::ifstream file(path);
         if (!file.is_open())
         {
-            // Fallback to <cwd>/lib/<path>
             std::string cwd = std::filesystem::current_path().string();
             std::string libPath = cwd + "/lib/" + path.substr(path.find_last_of('/') + 1);
             file.open(libPath);
@@ -569,6 +567,16 @@ class SemanticVisitor : public ASTVisitor
         currentFilename = previousFilename;
         currentNamespace = previousNamespace;
         useAliases = previousUseAliases;
+    }
+
+    void visit(LoadStmt *node) override
+    {
+        loadModuleFile(node->filename.lexeme);
+    }
+
+    void visit(ImportStmt *node) override
+    {
+        loadModuleFile(node->filename.lexeme);
     }
 
     void visit(DictExpr *node) override
