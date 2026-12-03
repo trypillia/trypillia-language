@@ -806,7 +806,8 @@ void Encoder::patchLabels(const std::vector<size_t> &labelOffsets)
 void Encoder::leaRipSymbol(Reg64 dst, const std::string &symbol, int32_t addend)
 {
     // REX.W + 8D /r with mod=00, rm=5  (RIP-relative, disp32 follows)
-    emitRex(true, 0, 0, isHighReg(dst) ? 1 : 0);
+    // dst goes into ModRM.reg, so its high bit belongs in REX.R (not REX.B).
+    emitRex(true, isHighReg(dst) ? 1 : 0, 0, 0);
     emitByte(0x8D);
     emitModRM(0b00, low3(dst), 0b101);
     size_t dispOff = code_.size();
