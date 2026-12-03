@@ -14,6 +14,7 @@ namespace trypillia::aot
 enum class IROp : uint8_t
 {
     ConstNum,    // dst = immD
+    ConstStr,    // dst = aot_make_string_helper(vm, rodata(strArg), strArg.size())
     Move,        // dst = src1
 
     LoadLocal,   // dst = locals[slot]

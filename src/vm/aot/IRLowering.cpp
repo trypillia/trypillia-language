@@ -410,16 +410,23 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 outError = "stack overflow at OP_CONSTANT";
                 return false;
             }
+            if (val.isString())
+            {
+                IRInstr ins;
+                ins.op = IROp::ConstStr;
+                ins.dst = sp;
+                ins.strArg = val.asString()->flatten();
+                ins.sourceBytecodeOffset = i;
+                out.code.push_back(ins);
+                typeStack[sp] = InferredType::STRING;
+                sp++;
+                break;
+            }
             if (val.isObj())
             {
-                // Object constants (strings, functions, ...) live on the
-                // compiler-process heap. Embedding their raw pointer here
-                // would dangle the moment the standalone AOT binary runs
-                // in a separate process. Refuse rather than corrupt.
-                outError = "unsupported construct for --aot (Phase 1): non-numeric constant "
-                           "(string/object literal) is not supported. --aot Phase 1 only "
-                           "supports purely numeric top-level scripts; omit --aot for full "
-                           "language support.";
+                // Non-string object constants (e.g. raw ObjFunction pointers) live on
+                // the compiler-process heap and cannot be embedded directly.
+                outError = "unsupported construct for --aot: unsupported object constant literal.";
                 return false;
             }
             double raw = 0.0;
@@ -452,12 +459,21 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 outError = "stack overflow at OP_CONSTANT_WIDE";
                 return false;
             }
+            if (val.isString())
+            {
+                IRInstr ins;
+                ins.op = IROp::ConstStr;
+                ins.dst = sp;
+                ins.strArg = val.asString()->flatten();
+                ins.sourceBytecodeOffset = i;
+                out.code.push_back(ins);
+                typeStack[sp] = InferredType::STRING;
+                sp++;
+                break;
+            }
             if (val.isObj())
             {
-                outError = "unsupported construct for --aot (Phase 1): non-numeric constant "
-                           "(string/object literal) is not supported. --aot Phase 1 only "
-                           "supports purely numeric top-level scripts; omit --aot for full "
-                           "language support.";
+                outError = "unsupported construct for --aot: unsupported object constant literal.";
                 return false;
             }
             double raw;

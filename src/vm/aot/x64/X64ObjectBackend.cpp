@@ -200,6 +200,15 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             emitMovImm64ToMem(enc, Reg::R12, slotOff(ins.dst), bits);
             break;
         }
+        case IROp::ConstStr: {
+            // aot_make_string_helper(vm, rodata_ptr, byte_len)
+            enc.movRR(Reg::RDI, Reg::R13);
+            rodataLEA(Reg::RSI, ins.strArg);
+            enc.movRI32(Reg::RDX, static_cast<int32_t>(ins.strArg.size()));
+            emitCallRuntimeSym("aot_make_string_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
 
         case IROp::Move:
         case IROp::StoreLocal:
