@@ -1,0 +1,11 @@
+let v = 1;
+{
+    let v = 2;
+    print(v);
+    {
+        let v = 3;
+        print(v);
+    }
+    print(v);
+}
+print(v);

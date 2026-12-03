@@ -1,0 +1,17 @@
+print(true == true);
+print(true == false);
+print(true != false);
+print(false == false);
+print(nil == nil);
+print(nil != nil);
+print(nil == false);
+print(nil == 0);
+print(0 == false);
+print(1 == true);
+print(true != 1);
+print(nil != 0);
+let a = true;
+let b = nil;
+print(a == true);
+print(b == nil);
+print(a == b);

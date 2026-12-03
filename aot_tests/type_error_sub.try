@@ -1,0 +1,4 @@
+print(111);
+let t = nil;
+print(5 - t);
+print(222);

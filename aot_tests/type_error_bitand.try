@@ -1,0 +1,2 @@
+print(111);
+print(true & 1);

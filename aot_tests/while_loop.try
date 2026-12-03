@@ -1,0 +1,11 @@
+let i = 0;
+let s = 0;
+while (i < 10) {
+    s = s + i;
+    i = i + 1;
+}
+print(s);
+print(i);
+let n = 0;
+while (n < 0) { n = n + 1; }
+print(n);

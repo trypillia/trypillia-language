@@ -1,0 +1,13 @@
+print(true);
+print(false);
+print(nil);
+let t = true;
+let f = false;
+let n = nil;
+print(t);
+print(f);
+print(n);
+print(1 < 2);
+print(!t);
+print(!n);
+print(t == !f);

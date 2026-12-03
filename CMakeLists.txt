@@ -146,6 +146,18 @@ trypillia_link_whole_aot(trypillia)
 add_executable(trypillia-test src/test_runner_main.cpp)
 trypillia_link_whole_aot(trypillia-test)
 
+# AOT differential tests: every program in aot_tests is run through the
+# interpreter and through `build --aot`; stdout and exit code must match.
+# AOT output is x86-64 ELF, so these only run on x86-64 Linux.
+enable_testing()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    add_test(NAME trypillia_unit COMMAND trypillia-test tests
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME trypillia_aot_differential
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/run_aot_tests.sh
+                $<TARGET_FILE:trypillia> $<TARGET_FILE:trypillia_rt>)
+endif()
+
 # Explicitly link atomic for 32-bit ARM (like Android/Termux armv7)
 include(CheckLibraryExists)
 check_library_exists(atomic __atomic_fetch_add_4 "" HAVE_LIBATOMIC)

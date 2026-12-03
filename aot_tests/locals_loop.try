@@ -1,0 +1,11 @@
+for (let i = 0; i < 3; i = i + 1) {
+    let sq = i * i;
+    let cube = sq * i;
+    print(sq + cube);
+}
+let t = 0;
+while (t < 3) {
+    let u = t + 1;
+    t = u;
+    print(u);
+}

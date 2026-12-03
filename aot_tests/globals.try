@@ -1,0 +1,13 @@
+let a = 1;
+let b = 2;
+a = a + b;
+b = a * b;
+print(a);
+print(b);
+a = b = 9;
+print(a);
+print(b);
+let c = a;
+a = 100;
+print(c);
+print(a);

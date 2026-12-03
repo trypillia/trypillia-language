@@ -1,0 +1,15 @@
+print(true && true);
+print(true && false);
+print(false && true);
+print(false || true);
+print(false || false);
+print(true || false);
+print(1 && 2);
+print(nil || 3);
+print(false || nil);
+print(0 || 7);
+print(nil && 1);
+let a = 4;
+print(a > 1 && a < 10);
+print(a > 5 || a == 4);
+print(!(a > 5) && a != 3);
