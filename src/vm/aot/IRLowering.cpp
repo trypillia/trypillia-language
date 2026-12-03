@@ -189,7 +189,11 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
 
     // ---- 2. Detect fib-like base case ----
     double baseCaseThreshold = 0;
-    bool hasBaseCase = detectBaseCase(function, baseCaseThreshold);
+    // Phase 1 compiles only the top-level script (user functions are rejected),
+    // so the recursive base-case fast path can never legitimately apply; keeping
+    // it enabled could turn an ordinary one-argument native call into garbage.
+    (void)detectBaseCase;
+    bool hasBaseCase = false;
 
     // ---- 3. Type tracking & linearization ----
     // Same logic as JITCompiler::compileMathFunction's main loop.
@@ -203,6 +207,10 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
     // (used at join points of jumps).
     std::map<size_t, int> expectedSp;
     std::map<size_t, std::vector<InferredType>> expectedStackTypes;
+    // bytecode offset -> index of the first IR instruction emitted for it
+    std::map<size_t, size_t> bcToIr;
+    // forward jumps: bytecode target offset -> labels to bind on arrival
+    std::map<size_t, std::vector<int>> pendingLabels;
 
     // Helper to push an instruction and record its source offset.
     auto emit = [&](IROp op, int dst, int src1, int src2, size_t bcoff) {
@@ -226,21 +234,17 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             typeStack = expectedStackTypes[i];
         }
 
-        // Bind any label whose target is this bytecode index.
-        for (auto &kv : out.labelJumps)
+        // Remember where this bytecode offset lands in the IR stream so a
+        // later backward jump (OP_LOOP) can bind to it, and bind every
+        // forward jump that was waiting for this offset.
+        bcToIr[i] = out.code.size();
         {
-            // We bind labels lazily inside the linearization loop
-            // below by checking labelTargetInstr. (No-op here.)
-            (void)kv;
-        }
-        // The IR stores label->instrIndex. To bind when we hit a
-        // target instr, we walk all labels and bind those that
-        // point to `out.code.size()` (next emitted IR instr).
-        for (size_t lid = 0; lid < out.labelTargetInstr.size(); ++lid)
-        {
-            if (out.labelTargetInstr[lid] == static_cast<int>(out.code.size()))
+            auto pending = pendingLabels.find(i);
+            if (pending != pendingLabels.end())
             {
-                out.labelTargetInstr[lid] = static_cast<int>(out.code.size());
+                for (int lid : pending->second)
+                    out.bindLabel(lid, out.code.size());
+                pendingLabels.erase(pending);
             }
         }
 
@@ -266,8 +270,9 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 outError = "stack overflow at OP_GET_LOCAL";
                 return false;
             }
-            // No-op LoadLocal for the slot itself; subsequent op
-            // will read args[slot*8] directly.
+            // Push a copy of the local (slot) onto the virtual stack (sp).
+            if (slot != sp)
+                emit(IROp::Move, sp, slot, -1, i);
             typeStack[sp] = localTypes[slot];
             sp++;
             break;
@@ -296,7 +301,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             IRInstr ins;
             ins.op = IROp::CallRuntime;
             ins.dst = sp;
-            ins.symbol = "jit_get_global_helper";
+            ins.symbol = "aot_get_global_helper";
             ins.strArg = name;
             ins.sourceBytecodeOffset = i;
             out.code.push_back(ins);
@@ -602,9 +607,16 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 outError = "stack overflow at OP_NIL/TRUE/FALSE/DUP";
                 return false;
             }
-            double v = 0.0;
+            // Slots hold raw NaN-boxed VMValue bits, so booleans and nil
+            // must be the VM's own encodings (not 1.0 / 0.0): they are
+            // handed to runtime helpers (print, globals) as-is.
+            uint64_t boxed = QNAN | TAG_NIL;
             if (op == static_cast<uint8_t>(OpCode::OP_TRUE))
-                v = 1.0;
+                boxed = QNAN | TAG_TRUE;
+            else if (op == static_cast<uint8_t>(OpCode::OP_FALSE))
+                boxed = QNAN | TAG_FALSE;
+            double v;
+            std::memcpy(&v, &boxed, sizeof(double));
             if (op == static_cast<uint8_t>(OpCode::OP_DUP))
             {
                 // src = sp-1, dst = sp
@@ -653,7 +665,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             (void)strIdx;
             IRInstr ins;
             ins.op = IROp::CallRuntimeVoid;
-            ins.symbol = "jit_set_global_helper";
+            ins.symbol = "aot_set_global_helper";
             ins.strArg = name;
             ins.src1 = sp - 1;
             ins.sourceBytecodeOffset = i;
@@ -662,54 +674,16 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         }
 
         case static_cast<uint8_t>(OpCode::OP_GET_UPVALUE): {
-            uint8_t slot = c->code[++i];
-            if (sp >= 256)
-            {
-                outError = "stack overflow at OP_GET_UPVALUE";
-                return false;
-            }
-            IRInstr ins;
-            ins.op = IROp::CallRuntime;
-            ins.dst = sp;
-            ins.symbol = "jit_get_upvalue_helper";
-            ins.immI = slot;
-            ins.sourceBytecodeOffset = i;
-            out.code.push_back(ins);
-            typeStack[sp] = InferredType::UNKNOWN;
-            sp++;
-            break;
+            outError = "unsupported construct for --aot (Phase 1): closures/upvalues are not supported.";
+            return false;
         }
         case static_cast<uint8_t>(OpCode::OP_SET_UPVALUE): {
-            uint8_t slot = c->code[++i];
-            if (sp == 0)
-            {
-                outError = "stack underflow at OP_SET_UPVALUE";
-                return false;
-            }
-            IRInstr ins;
-            ins.op = IROp::CallRuntimeVoid;
-            ins.symbol = "jit_set_upvalue_helper";
-            ins.immI = slot;
-            ins.src1 = sp - 1;
-            ins.sourceBytecodeOffset = i;
-            out.code.push_back(ins);
-            sp--;
-            break;
+            outError = "unsupported construct for --aot (Phase 1): closures/upvalues are not supported.";
+            return false;
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSE_UPVALUE): {
-            if (sp == 0)
-            {
-                outError = "stack underflow at OP_CLOSE_UPVALUE";
-                return false;
-            }
-            IRInstr ins;
-            ins.op = IROp::CallRuntimeVoid;
-            ins.symbol = "jit_close_upvalue_helper";
-            ins.src1 = sp - 1;
-            ins.sourceBytecodeOffset = i;
-            out.code.push_back(ins);
-            sp--;
-            break;
+            outError = "unsupported construct for --aot (Phase 1): closures/upvalues are not supported.";
+            return false;
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSURE): {
             uint8_t constIdx = c->code[++i];
@@ -729,124 +703,97 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             return false;
         }
         case static_cast<uint8_t>(OpCode::OP_BUILD_LIST): {
-            uint8_t count = c->code[++i];
-            if (sp < count)
-            {
-                outError = "stack underflow at OP_BUILD_LIST";
-                return false;
-            }
-            IRInstr ins;
-            ins.op = IROp::CallRuntime;
-            ins.dst = sp - count;
-            ins.symbol = "jit_build_list_helper";
-            ins.src1 = sp - count;
-            ins.argc = count;
-            ins.sourceBytecodeOffset = i;
-            out.code.push_back(ins);
-            sp = sp - count + 1;
-            typeStack[sp - 1] = InferredType::OBJECT;
-            break;
+            outError = "unsupported construct for --aot (Phase 1): list literal is not supported "
+                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
+                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
+                       "full language support.";
+            return false;
         }
         case static_cast<uint8_t>(OpCode::OP_BUILD_MAP): {
-            uint8_t count = c->code[++i];
-            if (sp < 2 * count)
-            {
-                outError = "stack underflow at OP_BUILD_MAP";
-                return false;
-            }
-            IRInstr ins;
-            ins.op = IROp::CallRuntime;
-            ins.dst = sp - 2 * count;
-            ins.symbol = "jit_build_map_helper";
-            ins.src1 = sp - 2 * count;
-            ins.argc = count;
-            ins.sourceBytecodeOffset = i;
-            out.code.push_back(ins);
-            sp = sp - 2 * count + 1;
-            typeStack[sp - 1] = InferredType::OBJECT;
-            break;
+            outError = "unsupported construct for --aot (Phase 1): map literal is not supported "
+                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
+                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
+                       "full language support.";
+            return false;
         }
         case static_cast<uint8_t>(OpCode::OP_INDEX_GET): {
-            if (sp < 2)
-            {
-                outError = "stack underflow at OP_INDEX_GET";
-                return false;
-            }
-            IRInstr ins;
-            ins.op = IROp::CallRuntime;
-            ins.dst = sp - 2;
-            ins.symbol = "jit_index_get_helper";
-            ins.src1 = sp - 2; // object
-            ins.src2 = sp - 1; // index
-            ins.sourceBytecodeOffset = i;
-            out.code.push_back(ins);
-            typeStack[sp - 2] = InferredType::UNKNOWN;
-            sp--;
-            break;
+            outError = "unsupported construct for --aot (Phase 1): index read is not supported "
+                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
+                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
+                       "full language support.";
+            return false;
         }
         case static_cast<uint8_t>(OpCode::OP_INDEX_SET): {
-            if (sp < 3)
-            {
-                outError = "stack underflow at OP_INDEX_SET";
-                return false;
-            }
-            IRInstr ins;
-            ins.op = IROp::CallRuntimeVoid;
-            ins.symbol = "jit_index_set_helper";
-            ins.src1 = sp - 3; // object
-            ins.src2 = sp - 2; // index
-            ins.src3 = sp - 1; // value
-            ins.sourceBytecodeOffset = i;
-            out.code.push_back(ins);
-            sp -= 3;
-            break;
+            outError = "unsupported construct for --aot (Phase 1): index write is not supported "
+                       "(its runtime helper does not match the VM's semantics). --aot Phase 1 "
+                       "only supports purely numeric/boolean top-level scripts; omit --aot for "
+                       "full language support.";
+            return false;
         }
-
         case static_cast<uint8_t>(OpCode::OP_JUMP_IF_FALSE): {
             uint16_t offset = (c->code[i + 1] << 8) | c->code[i + 2];
             size_t target = i + 3 + offset;
+            if (target > c->code.size())
+            {
+                outError = "jump target out of range at OP_JUMP_IF_FALSE";
+                return false;
+            }
             int targetLabel = out.createLabel();
             IRInstr jf;
             jf.op = IROp::JumpIfFalse;
-            jf.src1 = sp - 1; // value to test
+            jf.src1 = sp - 1; // value to test (not popped, like the VM)
             jf.src2 = targetLabel;
             jf.sourceBytecodeOffset = i;
             out.code.push_back(jf);
-            // Record the join-point state.
+            // Record the join-point state and bind the label when the
+            // linearization reaches the *bytecode* target.
             expectedSp[target] = sp;
             expectedStackTypes[target] = typeStack;
-            // Bind the label to the next IRInstr we will emit.
-            out.bindLabel(targetLabel, out.code.size());
+            pendingLabels[target].push_back(targetLabel);
             i += 2;
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_JUMP): {
             uint16_t offset = (c->code[i + 1] << 8) | c->code[i + 2];
             size_t target = i + 3 + offset;
+            if (target > c->code.size())
+            {
+                outError = "jump target out of range at OP_JUMP";
+                return false;
+            }
             int targetLabel = out.createLabel();
             IRInstr j;
             j.op = IROp::Jump;
-            // Reuse src1 to carry the label id.
-            j.src1 = targetLabel;
+            j.src1 = targetLabel; // label id travels in src1
             j.sourceBytecodeOffset = i;
             out.code.push_back(j);
             expectedSp[target] = sp;
             expectedStackTypes[target] = typeStack;
-            // Bind the label to the next IRInstr.
-            out.bindLabel(targetLabel, out.code.size());
+            pendingLabels[target].push_back(targetLabel);
             i += 2;
             break;
         }
         case static_cast<uint8_t>(OpCode::OP_LOOP): {
             uint16_t offset = (c->code[i + 1] << 8) | c->code[i + 2];
+            if (static_cast<size_t>(offset) > i + 3)
+            {
+                outError = "loop target out of range at OP_LOOP";
+                return false;
+            }
             size_t target = i + 3 - offset;
+            auto known = bcToIr.find(target);
+            if (known == bcToIr.end())
+            {
+                outError = "loop target is not an instruction boundary at OP_LOOP";
+                return false;
+            }
             int targetLabel = out.createLabel();
             IRInstr j;
             j.op = IROp::Jump;
             j.src1 = targetLabel;
             j.sourceBytecodeOffset = i;
             out.code.push_back(j);
-            out.bindLabel(targetLabel, out.code.size());
+            out.bindLabel(targetLabel, known->second);
             i += 2;
             break;
         }
@@ -861,6 +808,11 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         case static_cast<uint8_t>(OpCode::OP_CALL): {
             uint8_t argCount = c->code[++i];
             int calleeSp = sp - argCount - 1;
+            if (calleeSp < 0)
+            {
+                outError = "stack underflow at OP_CALL";
+                return false;
+            }
             if (hasBaseCase && argCount == 1)
             {
                 int endLabel = out.createLabel();
@@ -891,7 +843,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 IRInstr call;
                 call.op = IROp::CallRuntime;
                 call.dst = calleeSp;
-                call.symbol = "jit_call_helper";
+                call.symbol = "aot_call_helper";
                 call.src1 = calleeSp;
                 call.argc = argCount;
                 call.sourceBytecodeOffset = i;
@@ -905,6 +857,18 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             outError = std::string("unsupported opcode in --aot: ") + std::to_string(op);
             return false;
         }
+    }
+
+    // Forward jumps whose target is the end of the bytecode.
+    for (auto &kv : pendingLabels)
+    {
+        if (kv.first != c->code.size())
+        {
+            outError = "jump target is not an instruction boundary";
+            return false;
+        }
+        for (int lid : kv.second)
+            out.bindLabel(lid, out.code.size());
     }
 
     return true;
