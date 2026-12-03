@@ -184,13 +184,6 @@ bool IRLowering::collectReachableFunctions(ObjFunction *root, std::vector<ObjFun
                     return false;
                 }
                 ObjFunction *child = c->constants[constIdx].asFunction();
-                if (child->upvalueCount > 0)
-                {
-                    outError = "unsupported construct for --aot: closure capturing upvalues ('" +
-                               (child->name.empty() ? std::string("<anonymous>") : child->name) +
-                               "') is not supported yet.";
-                    return false;
-                }
                 if (!outSymbols.count(child))
                 {
                     outSymbols[child] = makeSymbol(child, nextId++);
@@ -783,16 +776,50 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         }
 
         case static_cast<uint8_t>(OpCode::OP_GET_UPVALUE): {
-            outError = "unsupported construct for --aot (Phase 1): closures/upvalues are not supported.";
-            return false;
+            uint8_t slot = c->code[++i];
+            if (sp >= 256)
+            {
+                outError = "stack overflow at OP_GET_UPVALUE";
+                return false;
+            }
+            IRInstr ins;
+            ins.op = IROp::GetUpvalue;
+            ins.dst = sp;
+            ins.slot = slot;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            typeStack[sp] = InferredType::UNKNOWN;
+            sp++;
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_SET_UPVALUE): {
-            outError = "unsupported construct for --aot (Phase 1): closures/upvalues are not supported.";
-            return false;
+            uint8_t slot = c->code[++i];
+            if (sp == 0)
+            {
+                outError = "stack underflow at OP_SET_UPVALUE";
+                return false;
+            }
+            IRInstr ins;
+            ins.op = IROp::SetUpvalue;
+            ins.slot = slot;
+            ins.src1 = sp - 1;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSE_UPVALUE): {
-            outError = "unsupported construct for --aot (Phase 1): closures/upvalues are not supported.";
-            return false;
+            if (sp == 0)
+            {
+                outError = "stack underflow at OP_CLOSE_UPVALUE";
+                return false;
+            }
+            IRInstr ins;
+            ins.op = IROp::CloseUpvalue;
+            ins.slot = sp - 1;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            sp--;
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSURE): {
             uint8_t constIdx = c->code[++i];
@@ -803,13 +830,6 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 return false;
             }
             ObjFunction *child = c->constants[constIdx].asFunction();
-            if (child->upvalueCount > 0)
-            {
-                outError = "unsupported construct for --aot: closure capturing upvalues ('" +
-                           (child->name.empty() ? std::string("<anonymous>") : child->name) +
-                           "') is not supported yet.";
-                return false;
-            }
             if (!funcSymbols)
             {
                 outError = "unsupported construct for --aot: function symbol table not provided for '" +
@@ -827,6 +847,18 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 outError = "stack overflow at OP_CLOSURE";
                 return false;
             }
+            std::string upvalDesc;
+            upvalDesc.reserve(static_cast<size_t>(child->upvalueCount) * 2);
+            for (int u = 0; u < child->upvalueCount; ++u)
+            {
+                if (i + 2 >= c->code.size())
+                {
+                    outError = "truncated upvalue descriptors at OP_CLOSURE";
+                    return false;
+                }
+                upvalDesc.push_back(static_cast<char>(c->code[++i])); // isLocal
+                upvalDesc.push_back(static_cast<char>(c->code[++i])); // index
+            }
             IRInstr ins;
             ins.op = IROp::MakeClosure;
             ins.dst = sp;
@@ -834,6 +866,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             ins.strArg = child->name;
             ins.immI = child->arity;
             ins.argc = child->maxArity;
+            ins.upvalDesc = std::move(upvalDesc);
             ins.sourceBytecodeOffset = i;
             out.code.push_back(ins);
             typeStack[sp] = InferredType::CLOSURE;

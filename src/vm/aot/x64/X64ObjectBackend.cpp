@@ -181,14 +181,42 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         }
 
         case IROp::MakeClosure: {
-            // aot_make_closure_helper(vm, fn_ptr, name, arity, maxArity)
+            // aot_make_closure_with_upvalues_helper(vm, fn_ptr, name, meta, frame_args, upval_desc)
+            uint64_t upvalCount = ins.upvalDesc.size() / 2;
+            uint64_t meta = (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(ins.immI)))) |
+                            (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(ins.argc))) << 16) |
+                            (upvalCount << 32);
             enc.movRR(Reg::RDI, Reg::R13);
             enc.leaRipSymbol(Reg::RSI, ins.symbol);
             rodataLEA(Reg::RDX, ins.strArg);
-            enc.movRI32(Reg::RCX, ins.immI);
-            enc.movRI32(Reg::R8, ins.argc);
-            emitCallRuntimeSym("aot_make_closure_helper");
+            enc.movRI64(Reg::RCX, meta);
+            enc.movRR(Reg::R8, Reg::R12);
+            if (upvalCount > 0)
+                rodataLEA(Reg::R9, ins.upvalDesc);
+            else
+                enc.movRI32(Reg::R9, 0);
+            emitCallRuntimeSym("aot_make_closure_with_upvalues_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::GetUpvalue: {
+            enc.movRR(Reg::RDI, Reg::R13);
+            enc.movRI32(Reg::RSI, ins.slot);
+            emitCallRuntimeSym("aot_get_upvalue_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+        case IROp::SetUpvalue: {
+            enc.movRR(Reg::RDI, Reg::R13);
+            enc.movRI32(Reg::RSI, ins.slot);
+            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            emitCallRuntimeSym("aot_set_upvalue_helper");
+            break;
+        }
+        case IROp::CloseUpvalue: {
+            enc.movRR(Reg::RDI, Reg::R12);
+            enc.movRI32(Reg::RSI, ins.slot);
+            emitCallRuntimeSym("aot_close_upvalues_helper");
             break;
         }
 
