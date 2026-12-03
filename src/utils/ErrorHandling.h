@@ -8,6 +8,7 @@ class ErrorHandling
 {
   public:
     static void reportError(const std::string &message);
+    static void reportWarning(const std::string &message);
     static const std::vector<std::string> &getErrors();
     static void clearErrors();
 
