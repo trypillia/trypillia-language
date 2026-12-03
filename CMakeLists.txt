@@ -43,6 +43,7 @@ list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/test_runner_main.
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/jit/Bridge.cpp")
 # AOT sources move to trypillia_aot.
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTMain.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTRuntime.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTModule.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/IRLowering.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/Linker.cpp")
@@ -94,6 +95,7 @@ target_include_directories(trypillia_core PUBLIC ${FFI_INCLUDE_DIRS})
 add_library(trypillia_rt STATIC
     src/vm/jit/Bridge.cpp
     src/vm/aot/AOTMain.cpp
+    src/vm/aot/AOTRuntime.cpp
 )
 target_include_directories(trypillia_rt PUBLIC include)
 
