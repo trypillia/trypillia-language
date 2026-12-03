@@ -1092,6 +1092,7 @@ class ASTVisitor
     virtual void visit(StaticCallExpr *node) = 0;
     virtual void visit(StaticSetExpr *node) = 0;
     virtual void visit(LoadStmt *node) = 0;
+    virtual void visit(ImportStmt *node) = 0;
     virtual void visit(DictExpr *node) = 0;
     virtual void visit(NamespaceStmt *node) = 0;
     virtual void visit(UseStmt *node) = 0;
