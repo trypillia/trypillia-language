@@ -1,11 +1,8 @@
 #include "SemanticAnalyzer.h"
 
-#include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <map>
 #include <stdexcept>
-#include <unordered_set>
 
 #include "../../native/StdLib.h"
 #include "../../utils/ErrorHandling.h"
