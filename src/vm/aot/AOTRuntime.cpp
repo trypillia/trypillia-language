@@ -15,6 +15,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 
 #include "../core/VM.h"
 #include "../memory/ObjectRuntime.h"
@@ -121,6 +122,29 @@ extern "C" void aot_set_global_helper(void *vm_ptr, const char *name, double val
     if (it == vm->globals.end())
         panic(std::string("Undefined variable '") + name + "'.");
     it->second = fromBits(val_bits);
+}
+
+// OP_CONSTANT (ObjString): materialize a string literal stored in .rodata into
+// a NaN-boxed ObjString*, cached by its immutable .rodata address so literals
+// evaluated inside hot loops allocate only once per VM.
+extern "C" double aot_make_string_helper(void *vm_ptr, const char *data, int len)
+{
+    static thread_local void *cachedVm = nullptr;
+    static thread_local std::unordered_map<const char *, double> cache;
+    if (cachedVm != vm_ptr)
+    {
+        cache.clear();
+        cachedVm = vm_ptr;
+    }
+    auto it = cache.find(data);
+    if (it != cache.end())
+        return it->second;
+
+    size_t n = len > 0 ? static_cast<size_t>(len) : 0;
+    auto *str = new ObjString(std::string(data ? data : "", n));
+    double bits = toBits(VMValue(static_cast<Obj *>(str)));
+    cache.emplace(data, bits);
+    return bits;
 }
 
 // OP_CLOSURE (upvalueCount == 0): wrap an AOT-compiled native function pointer
