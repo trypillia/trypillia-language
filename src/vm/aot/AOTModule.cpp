@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <iostream>
 #include <set>
+#include <unordered_map>
 #include <vector>
 
 #include "../compiler/Chunk.h"
@@ -26,26 +27,52 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
         return false;
     }
 
-    // Phase 1: only the top-level (script entry) function is AOT-compiled.
-    IRFunction ir;
-    if (!IRLowering::lower(root, ir, outError))
+    // Discover the entry script and every reachable user function (fn / non-capturing lambda).
+    std::vector<ObjFunction *> funcs;
+    std::unordered_map<ObjFunction *, std::string> funcSymbols;
+    if (!IRLowering::collectReachableFunctions(root, funcs, funcSymbols, outError))
     {
         return false;
     }
 
-    // Run the x64 backend.
-    auto be = x64::X64ObjectBackend::compile(ir);
-    if (!be.ok)
+    std::vector<x64::BackendResult> compiled;
+    compiled.reserve(funcs.size());
+    std::set<std::string> definedSymbols;
+
+    for (ObjFunction *fn : funcs)
     {
-        outError = "backend failed: " + be.error;
-        return false;
+        IRFunction ir;
+        if (!IRLowering::lower(fn, ir, outError, &funcSymbols, funcSymbols[fn]))
+        {
+            return false;
+        }
+
+        auto be = x64::X64ObjectBackend::compile(ir);
+        if (!be.ok)
+        {
+            outError = "backend failed for '" + fn->name + "': " + be.error;
+            return false;
+        }
+
+        definedSymbols.insert(be.entrySymbol);
+        for (const auto &rod : be.rodata)
+        {
+            definedSymbols.insert(rod.symbol);
+        }
+        compiled.push_back(std::move(be));
     }
 
-    // Collect undefined symbols referenced by the function's relocs.
+    // Collect external undefined symbols referenced by relocations across all functions.
     std::set<std::string> undef;
-    for (const auto &r : be.relocs)
+    for (const auto &be : compiled)
     {
-        undef.insert(r.symbol);
+        for (const auto &r : be.relocs)
+        {
+            if (!definedSymbols.count(r.symbol))
+            {
+                undef.insert(r.symbol);
+            }
+        }
     }
     std::vector<object::Symbol> undefList;
     for (const auto &name : undef)
@@ -75,15 +102,15 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
     std::string trampolineC = scratch + "/trampoline.c";
     std::string trampolineO = scratch + "/trampoline.o";
 
-    // Write the AOT .o
-    if (!object::ElfWriter::write(objPath, be, undefList, outError))
+    // Write the multi-function AOT .o
+    if (!object::ElfWriter::write(objPath, compiled, undefList, outError))
     {
         return false;
     }
 
     // Write the C trampoline (constructor that calls
     // trypillia_aot_set_entry_fn(&entry))
-    if (!writeEntryTrampolineC(trampolineC, ir.name, outError))
+    if (!writeEntryTrampolineC(trampolineC, compiled[0].entrySymbol, outError))
     {
         return false;
     }

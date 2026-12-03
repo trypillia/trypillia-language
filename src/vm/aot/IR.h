@@ -65,6 +65,11 @@ enum class IROp : uint8_t
     // if (src1 <  immD) { dst = src1; Jump to endLabel } else fallthrough
     RecursiveBaseCase,
 
+    // Create a closure object for an AOT-compiled function (no upvalues).
+    // dst = slot, symbol = native function symbol, strArg = function name,
+    // immI = min arity, argc = max arity.
+    MakeClosure,
+
     // Store the address of a local variable (base + offset) into a slot.
     // Used for building upvalue data buffers for closures.
     // dst = slot to store the address

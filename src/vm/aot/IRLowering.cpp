@@ -131,7 +131,81 @@ static size_t instructionSize(const Chunk *c, size_t i)
     }
 }
 
-bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outError)
+bool IRLowering::collectReachableFunctions(ObjFunction *root, std::vector<ObjFunction *> &outFuncs,
+                                           std::unordered_map<ObjFunction *, std::string> &outSymbols,
+                                           std::string &outError)
+{
+    if (!root || !root->chunk)
+    {
+        outError = "null root function or chunk";
+        return false;
+    }
+
+    auto makeSymbol = [](ObjFunction *fn, int id) {
+        std::string base = (fn->enclosingClassName.empty() ? std::string("") : fn->enclosingClassName + "_") + fn->name;
+        if (id == 0)
+        {
+            std::string sym = std::string("trypillia_aot_") + sanitizeName(base);
+            return sym.empty() ? std::string("trypillia_aot_main") : sym;
+        }
+        return std::string("trypillia_aot_fn_") + std::to_string(id) + "_" + sanitizeName(base);
+    };
+
+    outFuncs.clear();
+    outSymbols.clear();
+    int nextId = 0;
+    outSymbols[root] = makeSymbol(root, nextId++);
+    outFuncs.push_back(root);
+
+    for (size_t idx = 0; idx < outFuncs.size(); ++idx)
+    {
+        ObjFunction *fn = outFuncs[idx];
+        const Chunk *c = fn->chunk;
+        if (!c)
+        {
+            outError = "null chunk in function '" + fn->name + "'";
+            return false;
+        }
+        for (size_t i = 0; i < c->code.size();)
+        {
+            uint8_t op = c->code[i];
+            if (op == static_cast<uint8_t>(OpCode::OP_CLOSURE))
+            {
+                if (i + 1 >= c->code.size())
+                {
+                    outError = "truncated OP_CLOSURE bytecode";
+                    return false;
+                }
+                uint8_t constIdx = c->code[i + 1];
+                if (constIdx >= c->constants.size() || !c->constants[constIdx].isFunction() ||
+                    !c->constants[constIdx].asFunction())
+                {
+                    outError = "invalid function constant at OP_CLOSURE";
+                    return false;
+                }
+                ObjFunction *child = c->constants[constIdx].asFunction();
+                if (child->upvalueCount > 0)
+                {
+                    outError = "unsupported construct for --aot: closure capturing upvalues ('" +
+                               (child->name.empty() ? std::string("<anonymous>") : child->name) +
+                               "') is not supported yet.";
+                    return false;
+                }
+                if (!outSymbols.count(child))
+                {
+                    outSymbols[child] = makeSymbol(child, nextId++);
+                    outFuncs.push_back(child);
+                }
+            }
+            i += instructionSize(c, i);
+        }
+    }
+    return true;
+}
+
+bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outError,
+                       const std::unordered_map<ObjFunction *, std::string> *funcSymbols,
+                       const std::string &overrideSymbol)
 {
     if (!function || !function->chunk)
     {
@@ -140,10 +214,19 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
     }
     auto *c = function->chunk;
 
-    out.name = std::string("trypillia_aot_") + sanitizeName((function->enclosingClassName.empty() ? std::string("") : function->enclosingClassName + "_") + function->name);
-    if (out.name.empty())
+    if (!overrideSymbol.empty())
     {
-        out.name = "trypillia_aot_main";
+        out.name = overrideSymbol;
+    }
+    else
+    {
+        out.name = std::string("trypillia_aot_") +
+                   sanitizeName((function->enclosingClassName.empty() ? std::string("") : function->enclosingClassName + "_") +
+                                function->name);
+        if (out.name.empty())
+        {
+            out.name = "trypillia_aot_main";
+        }
     }
     out.arity = function->arity;
     out.maxArity = function->maxArity;
@@ -697,20 +780,49 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         }
         case static_cast<uint8_t>(OpCode::OP_CLOSURE): {
             uint8_t constIdx = c->code[++i];
-            VMValue funcVal = c->constants[constIdx];
-            // AOT Phase 1 only compiles the top-level script function to
-            // native code; nested/named functions are never serialized
-            // into the executable. Embedding the raw (compiler-process)
-            // ObjFunction* here would produce a dangling pointer that
-            // crashes the very first time the AOT binary runs (see
-            // jit_create_closure_helper / jit_call_helper). Refuse to
-            // build rather than emit a binary that segfaults.
-            outError = "unsupported construct for --aot (Phase 1): function/closure "
-                       "creation ('" +
-                       (funcVal.asFunction() ? funcVal.asFunction()->name : std::string("<anonymous>")) +
-                       "') is not supported. --aot Phase 1 only supports purely numeric "
-                       "top-level scripts; omit --aot for full language support.";
-            return false;
+            if (constIdx >= c->constants.size() || !c->constants[constIdx].isFunction() ||
+                !c->constants[constIdx].asFunction())
+            {
+                outError = "invalid function constant at OP_CLOSURE";
+                return false;
+            }
+            ObjFunction *child = c->constants[constIdx].asFunction();
+            if (child->upvalueCount > 0)
+            {
+                outError = "unsupported construct for --aot: closure capturing upvalues ('" +
+                           (child->name.empty() ? std::string("<anonymous>") : child->name) +
+                           "') is not supported yet.";
+                return false;
+            }
+            if (!funcSymbols)
+            {
+                outError = "unsupported construct for --aot: function symbol table not provided for '" +
+                           child->name + "'";
+                return false;
+            }
+            auto symIt = funcSymbols->find(child);
+            if (symIt == funcSymbols->end())
+            {
+                outError = "internal error: missing AOT symbol for function '" + child->name + "'";
+                return false;
+            }
+            if (sp >= 256)
+            {
+                outError = "stack overflow at OP_CLOSURE";
+                return false;
+            }
+            IRInstr ins;
+            ins.op = IROp::MakeClosure;
+            ins.dst = sp;
+            ins.symbol = symIt->second;
+            ins.strArg = child->name;
+            ins.immI = child->arity;
+            ins.argc = child->maxArity;
+            ins.sourceBytecodeOffset = i;
+            out.code.push_back(ins);
+            typeStack[sp] = InferredType::CLOSURE;
+            sp++;
+            break;
         }
         case static_cast<uint8_t>(OpCode::OP_BUILD_LIST): {
             outError = "unsupported construct for --aot (Phase 1): list literal is not supported "

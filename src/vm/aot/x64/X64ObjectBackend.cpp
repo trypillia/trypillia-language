@@ -180,6 +180,18 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             break;
         }
 
+        case IROp::MakeClosure: {
+            // aot_make_closure_helper(vm, fn_ptr, name, arity, maxArity)
+            enc.movRR(Reg::RDI, Reg::R13);
+            enc.leaRipSymbol(Reg::RSI, ins.symbol);
+            rodataLEA(Reg::RDX, ins.strArg);
+            enc.movRI32(Reg::RCX, ins.immI);
+            enc.movRI32(Reg::R8, ins.argc);
+            emitCallRuntimeSym("aot_make_closure_helper");
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+
         case IROp::ConstNum: {
             // args[dst*8] = raw 64-bit pattern (a number, or a boxed
             // bool/nil), written as two true 32-bit stores.

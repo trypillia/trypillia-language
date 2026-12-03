@@ -123,7 +123,7 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
         if (!trypillia::aot::AOTModule::compileToExecutable(function, outputFile, opt, err))
         {
             std::cerr << "AOT compilation failed: " << err << std::endl;
-            std::cerr << "Hint: --aot (Phase 1) supports numeric/boolean top-level scripts (no functions, strings, lists or maps). For full language "
+            std::cerr << "Hint: --aot supports numeric/boolean scripts and functions (no upvalue closures, strings, lists, maps or classes). For full language "
                          "support, omit --aot to get the legacy self-contained bytecode build."
                       << std::endl;
             return 1;
