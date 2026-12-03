@@ -43,6 +43,9 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     {
         cmd << " -L'" << rtDir << "/_deps/mbedtls-build/library'";
     }
+    // The hand-written object has no .note.GNU-stack section; without this flag
+    // ld silently marks the whole executable's stack as executable.
+    cmd << " -Wl,-z,noexecstack";
     cmd << " -lmbedtls -lmbedx509 -lmbedcrypto -lffi -ldl -latomic -lm -lpthread";
     for (const auto &a : ccArgs)
     {

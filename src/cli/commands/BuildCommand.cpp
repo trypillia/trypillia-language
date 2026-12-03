@@ -103,6 +103,12 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
 
     if (aotMode)
     {
+#if !(defined(__linux__) && (defined(__x86_64__) || defined(_M_X64)))
+        std::cerr << "Error: --aot currently only targets x86-64 Linux (it emits an x86-64 ELF object and "
+                     "links it with the host C++ toolchain). Omit --aot on this platform."
+                  << std::endl;
+        return 1;
+#endif
         std::string rtPath = findRuntimeLibrary(exePath);
         if (rtPath.empty())
         {
@@ -117,7 +123,7 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
         if (!trypillia::aot::AOTModule::compileToExecutable(function, outputFile, opt, err))
         {
             std::cerr << "AOT compilation failed: " << err << std::endl;
-            std::cerr << "Hint: --aot (Phase 1) supports purely numeric programs. For full language "
+            std::cerr << "Hint: --aot (Phase 1) supports numeric/boolean top-level scripts (no functions, strings, lists or maps). For full language "
                          "support, omit --aot to get the legacy self-contained bytecode build."
                       << std::endl;
             return 1;

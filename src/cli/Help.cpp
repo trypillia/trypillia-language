@@ -58,7 +58,16 @@ static const char *BUILD_HELP =
     R"(trypillia-build - Compile a Trypillia source file into a standalone executable
 
 USAGE:
-    {tryp} build <FILE> [OUTPUT]
+    {tryp} build [--aot] <FILE> [OUTPUT]
+
+OPTIONS:
+    --aot                    Compile to native x86-64 machine code instead of
+                             embedding bytecode (Linux x86-64 only, experimental).
+                             Phase 1 supports numeric/boolean top-level scripts:
+                             no functions, closures, strings, lists or maps.
+                             Unsupported programs are rejected at build time.
+                             Needs libtrypillia_rt.a next to the binary or in
+                             $TRYPILLIA_RT_PATH.
 
 ARGUMENTS:
     <FILE>                   A .try source file to compile.
