@@ -1,0 +1,3 @@
+let _import_counter = 0;
+_import_counter = _import_counter + 1;
+fn importCounter() { return _import_counter; }
