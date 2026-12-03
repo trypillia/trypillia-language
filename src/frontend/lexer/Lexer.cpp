@@ -737,6 +737,8 @@ std::string tokenTypeToString(TokenType type)
         return "NAMESPACE";
     case TokenType::USE:
         return "USE";
+    case TokenType::IMPORT:
+        return "IMPORT";
     case TokenType::AS:
         return "AS";
     case TokenType::DESTROY:
