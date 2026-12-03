@@ -35,7 +35,12 @@ void processGrayStack()
 
         switch (obj->type)
         {
-        case ObjType::OBJ_STRING:
+        case ObjType::OBJ_STRING: {
+            auto string = static_cast<ObjString *>(obj);
+            GC::markObj(string->left);
+            GC::markObj(string->right);
+            break;
+        }
         case ObjType::OBJ_NATIVE:
             break;
         case ObjType::OBJ_FUNCTION: {
