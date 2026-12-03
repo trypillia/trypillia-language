@@ -24,6 +24,9 @@ extern "C" double jit_call_helper(void *vm_ptr, double callee_val, double *args,
 namespace
 {
 
+using AotFn = double (*)(void *vm, double *args, int argCount, double n);
+static thread_local int g_aot_call_depth = 1; // 1 = top-level script frame (mirrors VM::frames)
+
 VMValue fromBits(double d)
 {
     VMValue v;
@@ -96,6 +99,8 @@ extern "C" int aot_values_equal_helper(double a_bits, double b_bits)
         return a.asBool() == b.asBool() ? 1 : 0;
     if (a.isNil() && b.isNil())
         return 1;
+    if (a.isObj() && b.isObj())
+        return a.asObj() == b.asObj() ? 1 : 0;
     return 0;
 }
 
@@ -120,13 +125,73 @@ extern "C" void aot_set_global_helper(void *vm_ptr, const char *name, double val
     it->second = fromBits(val_bits);
 }
 
-// OP_CALL: only native functions can exist in a Phase-1 AOT program (user
-// functions/closures/classes are rejected at compile time). Calling anything
-// else is the VM's "Can only call functions and classes." error.
+// OP_CLOSURE (upvalueCount == 0): wrap an AOT-compiled native function pointer
+// into an ObjClosure so it behaves identically to VM closures (first-class
+// values, globals/locals, printing as "<closure name>", identity equality).
+extern "C" double aot_make_closure_helper(void *vm_ptr, void *fn_ptr, const char *name, int arity, int maxArity)
+{
+    (void)vm_ptr;
+    auto *func = new ObjFunction();
+    func->name = name ? name : "";
+    func->arity = arity;
+    func->maxArity = maxArity;
+    func->chunk = nullptr;
+    func->jitAddr = fn_ptr;
+    auto *closure = new ObjClosure(func);
+    return toBits(VMValue(closure));
+}
+
+// OP_CALL: dispatch native functions and AOT-compiled user closures with the
+// same arity validation, default-parameter nil padding, and recursion depth
+// limit as VM::executeCall().
 extern "C" double aot_call_helper(void *vm_ptr, double callee_bits, double *args, int argCount)
 {
     VMValue callee = fromBits(callee_bits);
-    if (!callee.isNative())
-        panic("Can only call functions and classes.");
-    return jit_call_helper(vm_ptr, callee_bits, args, argCount);
+    if (callee.isNative())
+    {
+        ObjNative *native = callee.asNative();
+        if (native->arity != -1 && argCount != native->arity)
+        {
+            panic("Expected " + std::to_string(native->arity) + " arguments but got " + std::to_string(argCount) +
+                  ".");
+        }
+        return jit_call_helper(vm_ptr, callee_bits, args, argCount);
+    }
+    if (callee.isClosure())
+    {
+        ObjClosure *closure = callee.asClosure();
+        ObjFunction *func = closure->function;
+        if (!func || !func->jitAddr)
+            panic("Cannot call uncompiled AOT function.");
+        if (func->arity != -1 && (argCount < func->arity || argCount > func->maxArity))
+        {
+            std::string expected = func->arity == func->maxArity
+                                       ? std::to_string(func->arity)
+                                       : std::to_string(func->arity) + "-" + std::to_string(func->maxArity);
+            panic("Expected " + expected + " arguments but got " + std::to_string(argCount) + ".");
+        }
+        if (g_aot_call_depth >= 256)
+            panic("Stack overflow.");
+
+        int filledArgs = argCount;
+        if (func->maxArity != -1 && filledArgs < func->maxArity)
+            filledArgs = func->maxArity;
+        if (filledArgs + 1 > 256)
+            panic("Stack overflow.");
+
+        double frameArgs[256];
+        frameArgs[0] = callee_bits;
+        for (int i = 0; i < argCount; ++i)
+            frameArgs[i + 1] = args[i + 1];
+        double nilBits = toBits(VMValue(nullptr));
+        for (int i = argCount; i < filledArgs; ++i)
+            frameArgs[i + 1] = nilBits;
+
+        auto fn = reinterpret_cast<AotFn>(func->jitAddr);
+        ++g_aot_call_depth;
+        double ret = fn(vm_ptr, frameArgs, filledArgs, filledArgs > 0 ? frameArgs[1] : 0.0);
+        --g_aot_call_depth;
+        return ret;
+    }
+    panic("Can only call functions and classes.");
 }
