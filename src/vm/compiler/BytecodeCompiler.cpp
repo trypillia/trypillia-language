@@ -8,6 +8,7 @@
 #include <unordered_set>
 
 #include "../../frontend/lexer/Lexer.h"
+#include "../../frontend/module/ModuleLoader.h"
 #include "../../frontend/parser/Parser.h"
 #include "../../frontend/symbol/SymbolTable.h"
 #include "../../native/StdLib.h"
@@ -1245,72 +1246,47 @@ class CompilerVisitor : public ASTVisitor
     }
     void loadModuleFile(const std::string &filename)
     {
-        std::string path = filename;
-        if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+        ModuleLoader loader;
+        if (loadedModules)
         {
-            path = path.substr(1, path.size() - 2);
+            loader.loadedModules = *loadedModules;
         }
-
-        if (!path.empty() && path.front() != '/')
+        ModuleLoadResult result = loader.load(filename, compiler_filename);
+        if (loadedModules)
         {
-            size_t slashPos = compiler_filename.find_last_of('/');
-            if (slashPos != std::string::npos)
+            *loadedModules = loader.loadedModules;
+        }
+        if (!result.ok)
+        {
+            if (!result.error.empty())
             {
-                path = compiler_filename.substr(0, slashPos + 1) + path;
+                std::cerr << "Compile error: " << result.error << std::endl;
             }
-        }
-
-        std::ifstream file(path);
-        if (!file.is_open())
-        {
-            std::string cwd = std::filesystem::current_path().string();
-            std::string libPath = cwd + "/lib/" + path.substr(path.find_last_of('/') + 1);
-            file.open(libPath);
-            if (file.is_open())
-            {
-                path = libPath;
-            }
-        }
-
-        if (!file.is_open())
-        {
-            std::cerr << "Compile error: Could not load file '" << path << "'" << std::endl;
             return;
         }
-
-        std::string canonicalPath = std::filesystem::weakly_canonical(path).string();
-        if (loadedModules && !loadedModules->insert(canonicalPath).second)
+        if (result.alreadyLoaded || !result.ast)
         {
             return;
         }
 
-        std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-
-        Lexer lexer(source);
-        Parser parser(lexer);
-        ASTNode *ast = parser.parse();
-
-        if (ast)
-        {
-            std::string old_fname = compiler_filename;
-            std::string old_namespace = currentNamespace;
-            std::map<std::string, std::string> old_useAliases = useAliases;
-            int old_scopeDepth = scopeDepth;
-            size_t old_localsSize = locals.size();
-            size_t old_upvaluesSize = upvalues.size();
-            size_t old_loopsSize = loops.size();
-            compiler_filename = path;
-            scopeDepth = 0;
-            ast->accept(this);
-            delete ast;
-            compiler_filename = old_fname;
-            currentNamespace = old_namespace;
-            useAliases = old_useAliases;
-            scopeDepth = old_scopeDepth;
-            locals.resize(old_localsSize);
-            upvalues.resize(old_upvaluesSize);
-            loops.resize(old_loopsSize);
-        }
+        std::string old_fname = compiler_filename;
+        std::string old_namespace = currentNamespace;
+        std::map<std::string, std::string> old_useAliases = useAliases;
+        int old_scopeDepth = scopeDepth;
+        size_t old_localsSize = locals.size();
+        size_t old_upvaluesSize = upvalues.size();
+        size_t old_loopsSize = loops.size();
+        compiler_filename = result.canonicalPath;
+        scopeDepth = 0;
+        result.ast->accept(this);
+        delete result.ast;
+        compiler_filename = old_fname;
+        currentNamespace = old_namespace;
+        useAliases = old_useAliases;
+        scopeDepth = old_scopeDepth;
+        locals.resize(old_localsSize);
+        upvalues.resize(old_upvaluesSize);
+        loops.resize(old_loopsSize);
     }
 
     void visit(LoadStmt *node) override
