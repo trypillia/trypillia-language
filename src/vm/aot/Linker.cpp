@@ -16,7 +16,37 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     // C trampoline's __attribute__((constructor)) already
     // references the entry symbol directly. So the linker will
     // resolve it as part of the regular symbol resolution.
+    std::string rtDir;
+    {
+        auto pos = rtLibPath.find_last_of("/\\");
+        if (pos != std::string::npos)
+            rtDir = rtLibPath.substr(0, pos);
+    }
+
     std::ostringstream cmd;
+#if defined(_WIN32)
+    cmd << "cl /nologo";
+    for (const auto &obj : objectFiles)
+    {
+        cmd << " \"" << obj << "\"";
+    }
+    cmd << " /Fe\"" << outPath << "\" /link";
+    if (!rtDir.empty())
+    {
+        cmd << " /LIBPATH:\"" << rtDir << "\"";
+        cmd << " /LIBPATH:\"" << rtDir << "/_deps/mbedtls-build/library/Release\"";
+        cmd << " /LIBPATH:\"" << rtDir << "/_deps/mbedtls-build/library\"";
+    }
+    cmd << " trypillia_rt.lib trypillia_core.lib mbedtls.lib mbedx509.lib mbedcrypto.lib";
+#if defined(TRYPILLIA_ENABLE_FFI)
+    cmd << " libffi.lib";
+#endif
+    cmd << " ws2_32.lib bcrypt.lib";
+    for (const auto &a : ccArgs)
+    {
+        cmd << " " << a;
+    }
+#else
 #if defined(__APPLE__)
     cmd << "c++ -arch x86_64";
 #else
@@ -27,14 +57,6 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
         cmd << " '" << obj << "'";
     }
     // Add the runtime lib as -L<dir> -ltrypillia_rt
-    // We extract the directory from rtLibPath to find -L; the
-    // library name is "trypillia_rt".
-    std::string rtDir;
-    {
-        auto pos = rtLibPath.find_last_of('/');
-        if (pos != std::string::npos)
-            rtDir = rtLibPath.substr(0, pos);
-    }
     if (!rtDir.empty())
     {
         cmd << " -L'" << rtDir << "'";
@@ -65,6 +87,7 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
         cmd << " " << a;
     }
     cmd << " -o '" << outPath << "'";
+#endif
 
     std::string cmdStr = cmd.str();
     int rc = std::system(cmdStr.c_str());
