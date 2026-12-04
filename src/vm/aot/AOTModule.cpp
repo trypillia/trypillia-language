@@ -11,6 +11,7 @@
 #include "../compiler/Chunk.h"
 #include "AOTTrampoline.h"
 #include "IRLowering.h"
+#include "IROptimizer.h"
 #include "Linker.h"
 #include "arm64/Arm64ObjectBackend.h"
 #include "object/CoffWriter.h"
@@ -49,6 +50,7 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
         {
             return false;
         }
+        IROptimizer::optimize(ir);
 
 #if defined(__aarch64__) || defined(_M_ARM64)
         auto be = arm64::Arm64ObjectBackend::compile(ir);
