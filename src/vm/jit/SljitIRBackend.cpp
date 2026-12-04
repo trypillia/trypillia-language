@@ -16,7 +16,7 @@ extern "C" double jit_call_helper(void *vm_ptr, double callee_val, double *args,
 extern "C" double aot_add_slow_helper(double a_bits, double b_bits);
 extern "C" int aot_values_equal_helper(double a_bits, double b_bits);
 extern "C" double aot_get_global_helper(void *vm_ptr, const char *name);
-extern "C" void aot_set_global_helper(void *vm_ptr, const char *name, double val_bits);
+extern "C" void jit_set_global_helper(void *vm_ptr, const char *name, double val_d);
 extern "C" double aot_make_string_helper(void *vm_ptr, const char *data, int len);
 extern "C" double aot_get_upvalue_helper(void *vm_ptr, int slot);
 extern "C" void aot_set_upvalue_helper(void *vm_ptr, int slot, double val_bits);
@@ -358,7 +358,7 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
                                reinterpret_cast<sljit_sw>(internString(ins.strArg)));
                 sljit_emit_fop1(c, SLJIT_MOV_F64, SLJIT_FR0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(ins.src1));
                 sljit_emit_icall(c, SLJIT_CALL, SLJIT_ARGS3V(W, P, F64), SLJIT_IMM,
-                                 reinterpret_cast<sljit_sw>(&aot_set_global_helper));
+                                 reinterpret_cast<sljit_sw>(&jit_set_global_helper));
             }
             else
             {
