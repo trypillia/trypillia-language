@@ -1,4 +1,6 @@
+#include <cstdlib>
 #include <string>
+#include <string_view>
 
 #include "../memory/ObjectRuntime.h"
 #include "VM.h"
@@ -240,17 +242,14 @@ bool VM::executeCall(uint8_t argCount)
         else if (funcPtr->callCount >= 50)
         {
             nativeJitFunc = jit.compileMathFunction(function);
+            compiledFuncs[funcPtr] = nativeJitFunc;
             if (nativeJitFunc)
-            {
-                compiledFuncs[funcPtr] = nativeJitFunc;
                 funcPtr->jitAddr = (void *)nativeJitFunc;
-                std::cerr << "JIT compiled " << function->name << " at call #" << funcPtr->callCount << std::endl;
-            }
-            else
-            {
-                compiledFuncs[funcPtr] = nullptr;
-                std::cerr << "JIT ABORTED for " << function->name << " at call #" << funcPtr->callCount << std::endl;
-            }
+
+            const char *trace = std::getenv("TRYPILLIA_TRACE_JIT");
+            if (trace && std::string_view(trace) == "1")
+                std::cerr << (nativeJitFunc ? "JIT compiled " : "JIT ABORTED for ") << function->name
+                          << " at call #" << funcPtr->callCount << std::endl;
         }
         else
         {
