@@ -9,6 +9,8 @@
 
 #include "sljitLir.h"
 
+class VM;
+extern "C" void jit_make_closure_helper(VM *vm, double *slots, int dst, size_t offset);
 extern "C" void jit_deopt_helper(void *vm_ptr);
 extern "C" double jit_mod_helper(double a, double b);
 extern "C" double jit_call_helper(void *vm_ptr, double callee_val, double *args, int argCount);
@@ -49,6 +51,33 @@ static const char *internString(const std::string &s)
 static inline sljit_sw slotOff(int slot)
 {
     return static_cast<sljit_sw>(slot) * static_cast<sljit_sw>(sizeof(double));
+}
+
+// Eagerly closing a local is valid when nothing can change it between
+// closure creation and frame exit. Allow the straight-line epilogue emitted
+// for named and anonymous functions. Other bodies retain interpreter semantics.
+static bool canCloseCaptures(const IRFunction &ir, size_t creation)
+{
+    const auto &captures = ir.code[creation].upvalDesc;
+    for (size_t u = 0; u < captures.size(); u += 2)
+    {
+        if (!captures[u])
+            continue;
+        int slot = static_cast<uint8_t>(captures[u + 1]);
+        for (size_t i = creation + 1; i < ir.code.size(); ++i)
+        {
+            const auto &ins = ir.code[i];
+            if (ins.op == IROp::Return)
+                break;
+            if (ins.op == IROp::CallRuntimeVoid && ins.symbol == "jit_set_global_helper")
+                continue;
+            if (ins.dst != slot && (ins.op == IROp::Move ||
+                                    (ins.op == IROp::CallRuntime && ins.symbol == "aot_get_global_helper")))
+                continue;
+            return false;
+        }
+    }
+    return true;
 }
 
 JitFunc SljitIRBackend::compile(const IRFunction &ir)
@@ -368,6 +397,20 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
             break;
         }
 
+        case IROp::MakeClosure: {
+            if (!canCloseCaptures(ir, i))
+            {
+                sljit_free_compiler(c);
+                return nullptr;
+            }
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R1, 0, SLJIT_S1, 0);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R2, 0, SLJIT_IMM, ins.dst);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R3, 0, SLJIT_IMM, ins.sourceBytecodeOffset);
+            sljit_emit_icall(c, SLJIT_CALL, SLJIT_ARGS4V(P, P, W, W), SLJIT_IMM,
+                             reinterpret_cast<sljit_sw>(&jit_make_closure_helper));
+            break;
+        }
         case IROp::GetUpvalue: {
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, static_cast<sljit_sw>(ins.slot));

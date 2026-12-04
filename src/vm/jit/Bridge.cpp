@@ -12,6 +12,35 @@ extern "C" void jit_deopt_helper(void *vm_ptr)
     vm->jitDeoptNeeded = true;
 }
 
+// The backend only closes local captures here when the enclosing frame
+// immediately returns. Captures inherited from its parent keep their cell.
+extern "C" void jit_make_closure_helper(VM *vm, double *slots, int dst, size_t offset)
+{
+    auto *parent = vm->jitClosure;
+    auto *chunk = parent->function->chunk;
+    const uint8_t *operand = chunk->code.data() + offset + 1;
+    auto *child = chunk->constants[(operand[0] << 8) | operand[1]].asFunction();
+    auto *closure = new ObjClosure(child);
+    VMValue value(closure);
+    std::memcpy(slots + dst, &value, sizeof(value));
+    operand += 2;
+    for (int i = 0; i < child->upvalueCount; ++i, operand += 2)
+    {
+        int index = operand[1];
+        if (operand[0])
+        {
+            auto *cell = new ObjUpvalue(nullptr);
+            std::memcpy(static_cast<void *>(&cell->closed), slots + index, sizeof(VMValue));
+            cell->location = &cell->closed;
+            closure->upvalues.push_back(cell);
+        }
+        else
+        {
+            closure->upvalues.push_back(parent->upvalues[index]);
+        }
+    }
+}
+
 extern "C" double jit_mod_helper(double a, double b)
 {
     return std::fmod(a, b);
