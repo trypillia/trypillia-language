@@ -5,7 +5,6 @@
 #include <string>
 #include <vector>
 
-#include "../CodeSink.h"
 #include "../IR.h"
 #include "Encoder.h"
 

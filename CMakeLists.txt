@@ -48,7 +48,6 @@ list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTModule.
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/IRLowering.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/IROptimizer.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/Linker.cpp")
-list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTTrampoline.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm64/Encoder.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm64/Arm64ObjectBackend.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/Encoder.cpp")
@@ -130,7 +129,6 @@ add_library(trypillia_aot STATIC
     src/vm/aot/IRLowering.cpp
     src/vm/aot/IROptimizer.cpp
     src/vm/aot/Linker.cpp
-    src/vm/aot/AOTTrampoline.cpp
     src/vm/aot/arm64/Encoder.cpp
     src/vm/aot/arm64/Arm64ObjectBackend.cpp
     src/vm/aot/x64/Encoder.cpp

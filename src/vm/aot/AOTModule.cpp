@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "../compiler/Chunk.h"
-#include "AOTTrampoline.h"
 #include "IRLowering.h"
 #include "IROptimizer.h"
 #include "Linker.h"
