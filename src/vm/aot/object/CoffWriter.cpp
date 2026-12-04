@@ -12,6 +12,7 @@ namespace trypillia::aot::object
 // =============================================================
 
 static constexpr uint16_t IMAGE_FILE_MACHINE_AMD64 = 0x8664u;
+static constexpr uint16_t IMAGE_FILE_MACHINE_ARM64 = 0xAA64u;
 
 static constexpr uint32_t IMAGE_SCN_CNT_CODE = 0x00000020u;
 static constexpr uint32_t IMAGE_SCN_CNT_INITIALIZED_DATA = 0x00000040u;
@@ -22,6 +23,11 @@ static constexpr uint32_t IMAGE_SCN_MEM_READ = 0x40000000u;
 
 static constexpr uint16_t IMAGE_REL_AMD64_ADDR64 = 0x0001u;
 static constexpr uint16_t IMAGE_REL_AMD64_REL32 = 0x0004u;
+
+static constexpr uint16_t IMAGE_REL_ARM64_BRANCH26 = 0x0003u;
+static constexpr uint16_t IMAGE_REL_ARM64_PAGEBASE_REL21 = 0x0004u;
+static constexpr uint16_t IMAGE_REL_ARM64_PAGEOFFSET_12A = 0x0006u;
+static constexpr uint16_t IMAGE_REL_ARM64_ADDR64 = 0x000Eu;
 
 static constexpr uint8_t IMAGE_SYM_CLASS_EXTERNAL = 2u;
 static constexpr uint8_t IMAGE_SYM_CLASS_STATIC = 3u;
@@ -103,13 +109,13 @@ struct CoffReloc
 };
 
 bool CoffWriter::write(const std::string &path, const x64::BackendResult &func,
-                       const std::vector<Symbol> &extraUndefined, std::string &err)
+                       const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
-    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err);
+    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err, arch);
 }
 
 bool CoffWriter::write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
-                       const std::vector<Symbol> &extraUndefined, std::string &err)
+                       const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
     if (funcs.empty())
     {
@@ -133,7 +139,20 @@ bool CoffWriter::write(const std::string &path, const std::vector<x64::BackendRe
         if (textData.size() % 16)
         {
             size_t pad = 16 - (textData.size() % 16);
-            textData.insert(textData.end(), pad, 0x90);
+            if (arch == TargetArch::AArch64)
+            {
+                static const uint8_t arm64Nop[4] = {0x1F, 0x20, 0x03, 0xD5};
+                while (pad >= 4)
+                {
+                    textData.insert(textData.end(), arm64Nop, arm64Nop + 4);
+                    pad -= 4;
+                }
+                textData.insert(textData.end(), pad, 0);
+            }
+            else
+            {
+                textData.insert(textData.end(), pad, 0x90);
+            }
         }
         funcOffsets.push_back(textData.size());
         textData.insert(textData.end(), fn.code.begin(), fn.code.end());
@@ -244,7 +263,7 @@ bool CoffWriter::write(const std::string &path, const std::vector<x64::BackendRe
                 std::memcpy(&textData[loc], &implicitAddend, sizeof(int32_t));
                 cr.type = IMAGE_REL_AMD64_REL32;
             }
-            else if (r.kind == x64::RelocKind::R_X86_64_64)
+            else if (r.kind == x64::RelocKind::R_X86_64_64 || r.kind == x64::RelocKind::R_AARCH64_ABS64)
             {
                 if (loc + 8 > textData.size())
                 {
@@ -253,11 +272,38 @@ bool CoffWriter::write(const std::string &path, const std::vector<x64::BackendRe
                 }
                 int64_t implicitAddend = r.addend;
                 std::memcpy(&textData[loc], &implicitAddend, sizeof(int64_t));
-                cr.type = IMAGE_REL_AMD64_ADDR64;
+                cr.type = (arch == TargetArch::AArch64) ? IMAGE_REL_ARM64_ADDR64 : IMAGE_REL_AMD64_ADDR64;
+            }
+            else if (r.kind == x64::RelocKind::R_AARCH64_CALL26)
+            {
+                if (loc + 4 > textData.size())
+                {
+                    err = "BRANCH26 relocation out of bounds in COFF .text";
+                    return false;
+                }
+                cr.type = IMAGE_REL_ARM64_BRANCH26;
+            }
+            else if (r.kind == x64::RelocKind::R_AARCH64_ADR_PREL_PG_HI21)
+            {
+                if (loc + 4 > textData.size())
+                {
+                    err = "PAGEBASE_REL21 relocation out of bounds in COFF .text";
+                    return false;
+                }
+                cr.type = IMAGE_REL_ARM64_PAGEBASE_REL21;
+            }
+            else if (r.kind == x64::RelocKind::R_AARCH64_ADD_ABS_LO12_NC)
+            {
+                if (loc + 4 > textData.size())
+                {
+                    err = "PAGEOFFSET_12A relocation out of bounds in COFF .text";
+                    return false;
+                }
+                cr.type = IMAGE_REL_ARM64_PAGEOFFSET_12A;
             }
             else
             {
-                err = "unsupported relocation kind for COFF x86-64";
+                err = "unsupported relocation kind for COFF";
                 return false;
             }
             textRelocs.push_back(cr);
@@ -278,7 +324,7 @@ bool CoffWriter::write(const std::string &path, const std::vector<x64::BackendRe
     uint32_t symtabOff = rdataDataOff + (hasRdata ? static_cast<uint32_t>(rdataData.size()) : 0u);
 
     // ---- Write COFF File Header (20 bytes) ----
-    putU16(out, IMAGE_FILE_MACHINE_AMD64);
+    putU16(out, (arch == TargetArch::AArch64) ? IMAGE_FILE_MACHINE_ARM64 : IMAGE_FILE_MACHINE_AMD64);
     putU16(out, numSections);
     putU32(out, 0u); // TimeDateStamp
     putU32(out, symtabOff);
