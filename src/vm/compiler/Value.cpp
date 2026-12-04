@@ -1,5 +1,6 @@
 #include "Value.h"
 
+#include <cmath>
 #include <string>
 
 // To support ObjString instantiation, we might need a full definition of
@@ -35,7 +36,10 @@ std::string VMValue::toString(bool inContainer) const
 {
     if (this->isNumber())
     {
-        std::string s = std::to_string(this->asNumber());
+        double num = this->asNumber();
+        if (std::isnan(num))
+            return "nan";
+        std::string s = std::to_string(num);
         s.erase(s.find_last_not_of('0') + 1, std::string::npos);
         if (s.back() == '.')
             s.pop_back();
