@@ -48,7 +48,11 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     }
 #else
 #if defined(__APPLE__)
+#if defined(__aarch64__)
+    cmd << "c++ -arch arm64";
+#else
     cmd << "c++ -arch x86_64";
+#endif
 #else
     cmd << "c++";
 #endif
