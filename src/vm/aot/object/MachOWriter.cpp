@@ -177,13 +177,13 @@ struct MachOStrtab
     }
 };
 
-bool MachOWriter::write(const std::string &path, const x64::BackendResult &func,
+bool MachOWriter::write(const std::string &path, const BackendResult &func,
                         const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
-    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err, arch);
+    return write(path, std::vector<BackendResult>{func}, extraUndefined, err, arch);
 }
 
-bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
+bool MachOWriter::write(const std::string &path, const std::vector<BackendResult> &funcs,
                         const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
     if (funcs.empty())
@@ -324,7 +324,7 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
             RelocationInfo ri{};
             ri.r_address = static_cast<int32_t>(loc);
 
-            if (r.kind == x64::RelocKind::R_X86_64_PC32)
+            if (r.kind == RelocKind::R_X86_64_PC32)
             {
                 if (loc + 4 > textData.size())
                 {
@@ -339,7 +339,7 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
                 std::memcpy(&textData[loc], &implicitAddend, sizeof(int32_t));
                 ri.r_packed = packReloc(it->second, true, 2, true, rType);
             }
-            else if (r.kind == x64::RelocKind::R_X86_64_64 || r.kind == x64::RelocKind::R_AARCH64_ABS64)
+            else if (r.kind == RelocKind::R_X86_64_64 || r.kind == RelocKind::R_AARCH64_ABS64)
             {
                 if (loc + 8 > textData.size())
                 {
@@ -351,7 +351,7 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
                 uint32_t rType = (arch == TargetArch::AArch64) ? ARM64_RELOC_UNSIGNED : X86_64_RELOC_UNSIGNED;
                 ri.r_packed = packReloc(it->second, false, 3, true, rType);
             }
-            else if (r.kind == x64::RelocKind::R_AARCH64_CALL26)
+            else if (r.kind == RelocKind::R_AARCH64_CALL26)
             {
                 if (loc + 4 > textData.size())
                 {
@@ -360,7 +360,7 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
                 }
                 ri.r_packed = packReloc(it->second, true, 2, true, ARM64_RELOC_BRANCH26);
             }
-            else if (r.kind == x64::RelocKind::R_AARCH64_ADR_PREL_PG_HI21)
+            else if (r.kind == RelocKind::R_AARCH64_ADR_PREL_PG_HI21)
             {
                 if (loc + 4 > textData.size())
                 {
@@ -369,7 +369,7 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
                 }
                 ri.r_packed = packReloc(it->second, true, 2, true, ARM64_RELOC_PAGE21);
             }
-            else if (r.kind == x64::RelocKind::R_AARCH64_ADD_ABS_LO12_NC)
+            else if (r.kind == RelocKind::R_AARCH64_ADD_ABS_LO12_NC)
             {
                 if (loc + 4 > textData.size())
                 {

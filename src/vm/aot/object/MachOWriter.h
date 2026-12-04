@@ -27,11 +27,11 @@ namespace trypillia::aot::object
 class MachOWriter
 {
   public:
-    static bool write(const std::string &path, const x64::BackendResult &func,
+    static bool write(const std::string &path, const BackendResult &func,
                       const std::vector<Symbol> &extraUndefined, std::string &err,
                       TargetArch arch = kDefaultTargetArch);
 
-    static bool write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
+    static bool write(const std::string &path, const std::vector<BackendResult> &funcs,
                       const std::vector<Symbol> &extraUndefined, std::string &err,
                       TargetArch arch = kDefaultTargetArch);
 };

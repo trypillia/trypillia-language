@@ -46,21 +46,8 @@ namespace trypillia::aot::x64
 // future Phase can introduce a real linear-scan allocator.
 // =============================================================
 
-struct RodataEntry
-{
-    std::string symbol;        // local symbol name (e.g. ".LCfib_const_3")
-    std::vector<uint8_t> data; // raw bytes (e.g. 8 bytes of a double)
-};
-
-struct BackendResult
-{
-    std::vector<uint8_t> code;
-    std::vector<Reloc> relocs;
-    std::vector<RodataEntry> rodata;
-    std::string entrySymbol; // public symbol for this function
-    bool ok = false;
-    std::string error;
-};
+using trypillia::aot::BackendResult;
+using trypillia::aot::RodataEntry;
 
 enum class TargetAbi
 {

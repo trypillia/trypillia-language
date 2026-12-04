@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "../x64/Encoder.h"
+#include "../ObjectTypes.h"
 
 namespace trypillia::aot::arm64
 {
@@ -95,7 +95,7 @@ class Encoder
     };
 
     const std::vector<uint8_t> &code() const { return buf_; }
-    const std::vector<x64::Reloc> &relocs() const { return relocs_; }
+    const std::vector<Reloc> &relocs() const { return relocs_; }
     const std::vector<std::vector<PendingJump>> &pendingJumps() const { return pending_; }
     size_t currentOffset() const { return buf_.size(); }
 
@@ -168,7 +168,7 @@ class Encoder
 
   private:
     std::vector<uint8_t> buf_;
-    std::vector<x64::Reloc> relocs_;
+    std::vector<Reloc> relocs_;
     std::vector<std::vector<PendingJump>> pending_;
 };
 

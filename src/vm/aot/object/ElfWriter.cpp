@@ -228,13 +228,13 @@ static void writeRela(std::ofstream &out, const Elf64Rela &r)
     writeU64(out, static_cast<uint64_t>(r.r_addend));
 }
 
-bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, const std::vector<Symbol> &extraUndefined,
+bool ElfWriter::write(const std::string &path, const BackendResult &func, const std::vector<Symbol> &extraUndefined,
                       std::string &err, TargetArch arch)
 {
-    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err, arch);
+    return write(path, std::vector<BackendResult>{func}, extraUndefined, err, arch);
 }
 
-bool ElfWriter::write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
+bool ElfWriter::write(const std::string &path, const std::vector<BackendResult> &funcs,
                       const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
     if (funcs.empty())

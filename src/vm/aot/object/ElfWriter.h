@@ -6,8 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "../x64/Encoder.h"
-#include "../x64/X64ObjectBackend.h"
+#include "../ObjectTypes.h"
 
 namespace trypillia::aot::object
 {
@@ -72,28 +71,19 @@ struct SectionRodata
     std::vector<std::pair<std::string, uint64_t>> localSymbols; // (name, offset)
 };
 
-enum class TargetArch
-{
-    X86_64,
-    AArch64,
-};
-
-#if defined(__aarch64__) || defined(_M_ARM64)
-static constexpr TargetArch kDefaultTargetArch = TargetArch::AArch64;
-#else
-static constexpr TargetArch kDefaultTargetArch = TargetArch::X86_64;
-#endif
+using trypillia::aot::kDefaultTargetArch;
+using trypillia::aot::TargetArch;
 
 class ElfWriter
 {
   public:
     // Build a relocatable object file from a single function.
-    static bool write(const std::string &path, const x64::BackendResult &func, const std::vector<Symbol> &extraUndefined,
+    static bool write(const std::string &path, const BackendResult &func, const std::vector<Symbol> &extraUndefined,
                       std::string &err, TargetArch arch = kDefaultTargetArch);
 
     // Build a relocatable object file containing multiple functions concatenated
     // into .text (16-byte aligned) with shared .rodata, .symtab, and .rela.text.
-    static bool write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
+    static bool write(const std::string &path, const std::vector<BackendResult> &funcs,
                       const std::vector<Symbol> &extraUndefined, std::string &err,
                       TargetArch arch = kDefaultTargetArch);
 };

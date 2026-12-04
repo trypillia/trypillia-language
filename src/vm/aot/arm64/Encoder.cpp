@@ -341,18 +341,18 @@ void Encoder::adrpAddSymbol(Reg64 dst, const std::string &symbol)
 {
     size_t adrpOff = buf_.size();
     emitU32(0x90000000u | r(dst)); // ADRP Xd, symbol@PAGE
-    relocs_.push_back(x64::Reloc{adrpOff, symbol, 0, x64::RelocKind::R_AARCH64_ADR_PREL_PG_HI21});
+    relocs_.push_back(Reloc{adrpOff, symbol, 0, RelocKind::R_AARCH64_ADR_PREL_PG_HI21});
 
     size_t addOff = buf_.size();
     emitU32(0x91000000u | (r(dst) << 5) | r(dst)); // ADD Xd, Xd, symbol@PAGEOFF
-    relocs_.push_back(x64::Reloc{addOff, symbol, 0, x64::RelocKind::R_AARCH64_ADD_ABS_LO12_NC});
+    relocs_.push_back(Reloc{addOff, symbol, 0, RelocKind::R_AARCH64_ADD_ABS_LO12_NC});
 }
 
 void Encoder::blSymbol(const std::string &symbol)
 {
     size_t off = buf_.size();
     emitU32(0x94000000u); // BL symbol
-    relocs_.push_back(x64::Reloc{off, symbol, 0, x64::RelocKind::R_AARCH64_CALL26});
+    relocs_.push_back(Reloc{off, symbol, 0, RelocKind::R_AARCH64_CALL26});
 }
 
 void Encoder::bLabel(int labelId)

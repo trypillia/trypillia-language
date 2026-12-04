@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "../ObjectTypes.h"
+
 namespace trypillia::aot::x64
 {
 
@@ -69,26 +71,8 @@ enum class Xmm : uint8_t
     XMM15 = 15,
 };
 
-enum class RelocKind : uint32_t
-{
-    // x86-64 relocations
-    R_X86_64_64 = 1,
-    R_X86_64_PC32 = 2,
-
-    // AArch64 relocations (numeric values match ELF R_AARCH64_*)
-    R_AARCH64_ABS64 = 257,
-    R_AARCH64_ADR_PREL_PG_HI21 = 275,
-    R_AARCH64_ADD_ABS_LO12_NC = 277,
-    R_AARCH64_CALL26 = 283,
-};
-
-struct Reloc
-{
-    size_t offset;       // byte offset within the encoded code buffer
-    std::string symbol;  // symbol name to resolve against
-    int64_t addend;      // constant added to the resolved symbol value
-    RelocKind kind;
-};
+using trypillia::aot::Reloc;
+using trypillia::aot::RelocKind;
 
 // A forward/backward label. The encoder resolves labels in two passes:
 // pass 1 lays down instructions and records (label, jump-instr-offset)

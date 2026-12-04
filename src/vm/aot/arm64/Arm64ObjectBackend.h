@@ -2,7 +2,7 @@
 #define TRYPILLIA_ARM64_OBJECT_BACKEND_H
 
 #include "../IR.h"
-#include "../x64/X64ObjectBackend.h"
+#include "../ObjectTypes.h"
 #include "Encoder.h"
 
 namespace trypillia::aot::arm64
@@ -25,8 +25,8 @@ namespace trypillia::aot::arm64
 class Arm64ObjectBackend
 {
   public:
-    static x64::BackendResult compile(const IRFunction &ir);
-    static x64::BackendResult compileMainStub(const std::string &entrySymbol);
+    static BackendResult compile(const IRFunction &ir);
+    static BackendResult compileMainStub(const std::string &entrySymbol);
 };
 
 } // namespace trypillia::aot::arm64

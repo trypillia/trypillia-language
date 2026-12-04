@@ -13,9 +13,9 @@ static int32_t slotOff(int slot)
     return slot * 8;
 }
 
-x64::BackendResult Arm64ObjectBackend::compile(const IRFunction &ir)
+BackendResult Arm64ObjectBackend::compile(const IRFunction &ir)
 {
-    x64::BackendResult out;
+    BackendResult out;
     out.entrySymbol = ir.name;
     Encoder enc;
 
@@ -97,7 +97,7 @@ x64::BackendResult Arm64ObjectBackend::compile(const IRFunction &ir)
         }
         if (sym.empty())
         {
-            x64::RodataEntry e;
+            RodataEntry e;
             e.symbol = ir.name + "_str_" + std::to_string(rod.size());
             e.data.assign(name.begin(), name.end());
             e.data.push_back(0);
@@ -595,9 +595,9 @@ x64::BackendResult Arm64ObjectBackend::compile(const IRFunction &ir)
     return out;
 }
 
-x64::BackendResult Arm64ObjectBackend::compileMainStub(const std::string &entrySymbol)
+BackendResult Arm64ObjectBackend::compileMainStub(const std::string &entrySymbol)
 {
-    x64::BackendResult out;
+    BackendResult out;
     out.entrySymbol = "main";
     Encoder enc;
 
