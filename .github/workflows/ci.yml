@@ -78,3 +78,28 @@ jobs:
 
       - name: AOT fuzz (random programs, interpreter vs --aot)
         run: python3 aot_tests/fuzz_aot.py build/trypillia build/libtrypillia_rt.a 150 ${{ github.run_number }}
+
+  windows-x86_64:
+    name: Build + tests (Windows x86-64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTRYPILLIA_ENABLE_FFI=OFF
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Unit tests
+        run: build\trypillia-test.exe tests
+
+      - name: AOT differential tests
+        shell: bash
+        run: bash aot_tests/run_aot_tests.sh build/trypillia.exe build/trypillia_rt.lib
+
+      - name: AOT fuzz (random programs, interpreter vs --aot)
+        run: python aot_tests/fuzz_aot.py build\trypillia.exe build\trypillia_rt.lib 50 ${{ github.run_number }}
