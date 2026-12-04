@@ -19,9 +19,9 @@ std::string ModuleLoader::stripQuotes(const std::string &filename)
 std::string ModuleLoader::resolvePath(const std::string &filename, const std::string &currentFile)
 {
     std::string path = stripQuotes(filename);
-    if (!path.empty() && path.front() != '/')
+    if (!path.empty() && path.front() != '/' && path.front() != '\\')
     {
-        size_t slashPos = currentFile.find_last_of('/');
+        size_t slashPos = currentFile.find_last_of("/\\");
         if (slashPos != std::string::npos)
         {
             path = currentFile.substr(0, slashPos + 1) + path;
@@ -32,7 +32,9 @@ std::string ModuleLoader::resolvePath(const std::string &filename, const std::st
     if (!file.is_open())
     {
         std::string cwd = std::filesystem::current_path().string();
-        std::string libPath = cwd + "/lib/" + path.substr(path.find_last_of('/') + 1);
+        size_t sep = path.find_last_of("/\\");
+        std::string base = (sep == std::string::npos) ? path : path.substr(sep + 1);
+        std::string libPath = cwd + "/lib/" + base;
         std::ifstream libFile(libPath);
         if (libFile.is_open())
         {
