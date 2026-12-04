@@ -171,7 +171,7 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") A
     add_test(NAME trypillia_unit COMMAND trypillia-test tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME trypillia_jit_returned_closure
-        COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/examples/jit_closure.try)
+        COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jit_closure.try)
     set_tests_properties(trypillia_jit_returned_closure PROPERTIES
         PASS_REGULAR_EXPRESSION "JIT compiled makeAdder at call"
         FAIL_REGULAR_EXPRESSION "closure mismatch;JIT ABORTED;Error:;Panic:")
