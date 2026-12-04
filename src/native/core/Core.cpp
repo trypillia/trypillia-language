@@ -3,6 +3,7 @@
 #include <time.h>
 
 #include <cctype>
+#include <cmath>
 #include <iostream>
 
 namespace StdLib
@@ -16,7 +17,10 @@ static std::string stringify(const VMValue &val, bool inContainer = false)
 {
     if (val.isNumber())
     {
-        std::string s = std::to_string(val.asNumber());
+        double num = val.asNumber();
+        if (std::isnan(num))
+            return "nan";
+        std::string s = std::to_string(num);
         s.erase(s.find_last_not_of('0') + 1, std::string::npos);
         if (s.back() == '.')
             s.pop_back();
