@@ -17,8 +17,19 @@ TRY="${1:?usage: $0 <trypillia> [libtrypillia_rt.a]}"
 RT="${2:-}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TRY="$(cd "$(dirname "$TRY")" && pwd)/$(basename "$TRY")"
+IS_WIN=0
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) IS_WIN=1 ;;
+esac
+to_native() {
+    if [ "$IS_WIN" -eq 1 ]; then
+        cygpath -m "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
 if [ -n "$RT" ]; then
-    export TRYPILLIA_RT_PATH="$(cd "$(dirname "$RT")" && pwd)/$(basename "$RT")"
+    export TRYPILLIA_RT_PATH="$(to_native "$(cd "$(dirname "$RT")" && pwd)/$(basename "$RT")")"
 fi
 
 WORK="$(mktemp -d)"
@@ -38,10 +49,16 @@ note_fail() {
 
 for src in "$DIR"/*.try; do
     name="$(basename "$src" .try)"
-    bin="$WORK/$name.bin"
+    if [ "$IS_WIN" -eq 1 ]; then
+        bin="$WORK/$name.exe"
+    else
+        bin="$WORK/$name.bin"
+    fi
+    src_native="$(to_native "$src")"
+    bin_native="$(to_native "$bin")"
 
     if [[ "$name" == reject_* ]]; then
-        if "$TRY" build --aot "$src" "$bin" >"$WORK/$name.build" 2>&1; then
+        if "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
             note_fail "$name" "expected build --aot to be refused, but it succeeded"
         elif [ -e "$bin" ]; then
             note_fail "$name" "build was refused but left a binary behind"
@@ -52,7 +69,7 @@ for src in "$DIR"/*.try; do
         continue
     fi
 
-    timeout 30 "$TRY" "$src" >"$WORK/$name.exp.out" 2>"$WORK/$name.exp.err"
+    timeout 30 "$TRY" "$src_native" >"$WORK/$name.exp.out" 2>"$WORK/$name.exp.err"
     exp_rc=$?
 
     # The interpreter exits 0 even after a parse error (it runs the statements
@@ -62,7 +79,7 @@ for src in "$DIR"/*.try; do
         continue
     fi
 
-    if ! "$TRY" build --aot "$src" "$bin" >"$WORK/$name.build" 2>&1; then
+    if ! "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
         note_fail "$name" "build --aot failed:" "$(tail -3 "$WORK/$name.build" | tr '\n' ' ')"
         continue
     fi

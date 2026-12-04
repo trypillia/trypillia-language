@@ -154,7 +154,7 @@ def main():
     for n in range(count):
         src = gen.program()
         path = os.path.join(work, "p%d.try" % n)
-        binp = os.path.join(work, "p%d.bin" % n)
+        binp = os.path.join(work, "p%d.exe" % n if os.name == "nt" else "p%d.bin" % n)
         with open(path, "w") as f:
             f.write(src)
         try:
