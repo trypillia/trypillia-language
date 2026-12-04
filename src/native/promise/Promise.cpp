@@ -137,9 +137,8 @@ static VMValue promiseConstructor(int argCount, VMValue *args)
     auto resolveFn = new ObjNative("resolve", 1, resolveNative);
     auto rejectFn = new ObjNative("reject", 1, rejectNative);
 
-    VMValue resolveVal(resolveFn);
-    VMValue rejectVal(rejectFn);
-    vm->callClosure(VMValue(executor), 2, &resolveVal);
+    VMValue execArgs[2] = {VMValue(resolveFn), VMValue(rejectFn)};
+    vm->callClosure(VMValue(executor), 2, execArgs);
 
     if (vm->globals.count("__promise_pending"))
         vm->globals.erase("__promise_pending");
