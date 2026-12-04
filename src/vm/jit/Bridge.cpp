@@ -253,16 +253,28 @@ extern "C" double jit_call_helper(void *vm_ptr, double callee_val, double *args,
             ObjClosure *closure = (ObjClosure *)obj;
             ObjFunction *function = closure->function;
 
-            if (vm->compiledFuncs.count(function))
+            auto it = vm->compiledFuncs.find(function);
+            bool ranJit = false;
+            if (it != vm->compiledFuncs.end() && it->second != nullptr)
             {
-                JitFunc nativeJitFunc = vm->compiledFuncs[function];
+                JitFunc nativeJitFunc = it->second;
                 std::vector<double> freshArgs(argCount + 1 > 256 ? argCount + 1 : 256);
                 std::memcpy((void *)freshArgs.data(), args, (argCount + 1) * sizeof(double));
                 vm->jitClosure = closure;
-                result = nativeJitFunc(vm, freshArgs.data(), argCount, argCount > 0 ? freshArgs[1] : 0.0);
+                vm->jitDeoptNeeded = false;
+                double jitRes = nativeJitFunc(vm, freshArgs.data(), argCount, argCount > 0 ? freshArgs[1] : 0.0);
                 vm->jitClosure = savedJitClosure;
+                if (!vm->jitDeoptNeeded)
+                {
+                    result = jitRes;
+                    ranJit = true;
+                }
+                else
+                {
+                    vm->jitDeoptNeeded = false;
+                }
             }
-            else
+            if (!ranJit)
             {
                 std::vector<VMValue> vmArgs(argCount);
                 for (int i = 0; i < argCount; i++)
