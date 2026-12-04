@@ -247,9 +247,9 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
             else if (ins.op == IROp::Xor)
                 op = SLJIT_XOR32;
             else if (ins.op == IROp::Shl)
-                op = SLJIT_SHL32;
+                op = SLJIT_MSHL32;
             else if (ins.op == IROp::Shr)
-                op = SLJIT_ASHR32;
+                op = SLJIT_MASHR32;
             sljit_emit_op2(c, op, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_R1, 0);
             sljit_emit_fop1(c, SLJIT_CONV_F64_FROM_S32, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst), SLJIT_R0, 0);
             break;
