@@ -71,17 +71,15 @@ enum class Xmm : uint8_t
 
 enum class RelocKind : uint32_t
 {
-    // 32-bit signed PC-relative offset used by CALL/Jcc/JMP rel32 and
-    // by LEA using RIP-relative addressing. addend is the offset that
-    // the linker should add to the resolved symbol value (e.g. -4 for
-    // the displacement field of a CALL since the offset is computed
-    // from the end of the instruction).
+    // x86-64 relocations
+    R_X86_64_64 = 1,
     R_X86_64_PC32 = 2,
 
-    // 64-bit absolute address used by MOV imm64 (e.g. absolute pointer
-    // to a global variable). The linker resolves a 64-bit symbol
-    // reference at this offset.
-    R_X86_64_64 = 1,
+    // AArch64 relocations (numeric values match ELF R_AARCH64_*)
+    R_AARCH64_ABS64 = 257,
+    R_AARCH64_ADR_PREL_PG_HI21 = 275,
+    R_AARCH64_ADD_ABS_LO12_NC = 277,
+    R_AARCH64_CALL26 = 283,
 };
 
 struct Reloc
