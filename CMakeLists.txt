@@ -51,6 +51,7 @@ list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTTrampol
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/Encoder.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/X64ObjectBackend.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/object/ElfWriter.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/object/MachOWriter.cpp")
 
 include(FetchContent)
 FetchContent_Declare(
@@ -128,6 +129,7 @@ add_library(trypillia_aot STATIC
     src/vm/aot/x64/Encoder.cpp
     src/vm/aot/x64/X64ObjectBackend.cpp
     src/vm/aot/object/ElfWriter.cpp
+    src/vm/aot/object/MachOWriter.cpp
 )
 target_include_directories(trypillia_aot PUBLIC include)
 target_link_libraries(trypillia_aot PUBLIC trypillia_rt trypillia_core)
@@ -163,7 +165,7 @@ trypillia_link_whole_aot(trypillia-test)
 # interpreter and through `build --aot`; stdout and exit code must match.
 # AOT output is x86-64 ELF, so these only run on x86-64 Linux.
 enable_testing()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     add_test(NAME trypillia_unit COMMAND trypillia-test tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME trypillia_aot_differential
