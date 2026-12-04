@@ -12,6 +12,7 @@
 #include "AOTTrampoline.h"
 #include "IRLowering.h"
 #include "Linker.h"
+#include "object/CoffWriter.h"
 #include "object/ElfWriter.h"
 #include "object/MachOWriter.h"
 #include "x64/X64ObjectBackend.h"
@@ -99,12 +100,23 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
         return false;
     }
 
+#if defined(_WIN32)
+    std::string objPath = scratch + "/aot.obj";
+    std::string trampolineC = scratch + "/trampoline.c";
+    std::string trampolineO = scratch + "/trampoline.obj";
+#else
     std::string objPath = scratch + "/aot.o";
     std::string trampolineC = scratch + "/trampoline.c";
     std::string trampolineO = scratch + "/trampoline.o";
+#endif
 
-    // Write the multi-function AOT .o
-#if defined(__APPLE__)
+    // Write the multi-function AOT object file
+#if defined(_WIN32)
+    if (!object::CoffWriter::write(objPath, compiled, undefList, outError))
+    {
+        return false;
+    }
+#elif defined(__APPLE__)
     if (!object::MachOWriter::write(objPath, compiled, undefList, outError))
     {
         return false;
@@ -123,9 +135,11 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
         return false;
     }
 
-    // Compile the trampoline C -> .o using the system cc.
+    // Compile the trampoline C -> object file using the system C compiler.
     {
-#if defined(__APPLE__)
+#if defined(_WIN32)
+        std::string cmd = "cl /nologo /c /Fo\"" + trampolineO + "\" \"" + trampolineC + "\" 2>&1";
+#elif defined(__APPLE__)
         std::string cmd = "cc -arch x86_64 -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
 #else
         std::string cmd = "cc -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
