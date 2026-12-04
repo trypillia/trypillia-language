@@ -1,0 +1,24 @@
+fn makeAdder(offset) {
+    fn addOffset(value) {
+        return value + offset;
+    }
+    return addOffset;
+}
+
+fn plainAdd(value, offset) {
+    return value + offset;
+}
+
+let i = 0;
+let matches = 0;
+while (i < 100) {
+    let add = makeAdder(i);
+    if (add(7) == plainAdd(7, i)) matches = matches + 1;
+    i = i + 1;
+}
+print(matches);
+
+// Keep two native-frame captures alive across subsequent factory calls.
+let first = makeAdder(11);
+let second = makeAdder(19);
+if (matches != 100 || first(1) != 12 || second(1) != 20) print("closure mismatch");
