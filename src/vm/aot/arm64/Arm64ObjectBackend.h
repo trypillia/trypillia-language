@@ -26,6 +26,7 @@ class Arm64ObjectBackend
 {
   public:
     static x64::BackendResult compile(const IRFunction &ir);
+    static x64::BackendResult compileMainStub(const std::string &entrySymbol);
 };
 
 } // namespace trypillia::aot::arm64

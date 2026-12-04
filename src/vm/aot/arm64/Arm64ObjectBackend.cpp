@@ -595,4 +595,33 @@ x64::BackendResult Arm64ObjectBackend::compile(const IRFunction &ir)
     return out;
 }
 
+x64::BackendResult Arm64ObjectBackend::compileMainStub(const std::string &entrySymbol)
+{
+    x64::BackendResult out;
+    out.entrySymbol = "main";
+    Encoder enc;
+
+    enc.stpPre(Reg::X29, Reg::X30, Reg::SP, -32);
+    enc.movSP(Reg::X29, Reg::SP);
+    enc.stpOff(Reg::X19, Reg::X20, Reg::SP, 16);
+    enc.movRR(Reg::X19, Reg::X0); // save argc
+    enc.movRR(Reg::X20, Reg::X1); // save argv
+
+    enc.adrpAddSymbol(Reg::X0, entrySymbol);
+    enc.blSymbol("trypillia_aot_set_entry_fn");
+
+    enc.movRR(Reg::X0, Reg::X19); // restore argc
+    enc.movRR(Reg::X1, Reg::X20); // restore argv
+    enc.blSymbol("trypillia_aot_main");
+
+    enc.ldpOff(Reg::X19, Reg::X20, Reg::SP, 16);
+    enc.ldpPost(Reg::X29, Reg::X30, Reg::SP, 32);
+    enc.ret();
+
+    out.code = enc.code();
+    out.relocs = enc.relocs();
+    out.ok = true;
+    return out;
+}
+
 } // namespace trypillia::aot::arm64
