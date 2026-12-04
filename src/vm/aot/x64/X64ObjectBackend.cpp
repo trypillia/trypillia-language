@@ -50,29 +50,50 @@ static void emitMovImm64ToMem(Encoder &enc, Reg base, int32_t off, uint64_t bits
     enc.movMI32(base, off + 4, hi);
 }
 
-BackendResult X64ObjectBackend::compile(const IRFunction &ir)
+BackendResult X64ObjectBackend::compile(const IRFunction &ir, TargetAbi abi)
 {
+    const bool win64 = (abi == TargetAbi::Win64);
     BackendResult out;
     out.entrySymbol = ir.name;
     Encoder enc;
 
     // ---- Prologue ----
+    // SysV:
     //   push r12; push r13; sub rsp, 8; mov r12, rsi; mov r13, rdi
-    //
-    // At entry rsp = 16k+8 (the return address was just pushed). Two pushes
-    // bring it back to 16k+8, so the extra `sub rsp, 8` is what makes rsp a
-    // multiple of 16 at every `call` below, as the System V ABI requires
-    // (helpers use aligned SSE stores such as MOVAPS on their stack frames).
+    // Win64:
+    //   push r12; push r13; push rdi; push rsi; sub rsp, 56; mov r12, rdx; mov r13, rcx
+    //   (4 pushes = 32B + 56B = 88B; + 8B return address = 96B = 16*6 aligned;
+    //    [rsp+0..31] is the 32-byte shadow space, [rsp+32] and [rsp+40] hold stack args 5 & 6.)
     enc.emitByte(0x41);
     enc.emitByte(0x54); // push r12
     enc.emitByte(0x41);
     enc.emitByte(0x55); // push r13
-    enc.subRspI8(8);
-    enc.movRR(Reg::R12, Reg::RSI);
-    enc.movRR(Reg::R13, Reg::RDI);
+    if (win64)
+    {
+        enc.emitByte(0x57); // push rdi (callee-saved on Win64)
+        enc.emitByte(0x56); // push rsi (callee-saved on Win64)
+        enc.subRspI8(56);
+        enc.movRR(Reg::R12, Reg::RDX);
+        enc.movRR(Reg::R13, Reg::RCX);
+    }
+    else
+    {
+        enc.subRspI8(8);
+        enc.movRR(Reg::R12, Reg::RSI);
+        enc.movRR(Reg::R13, Reg::RDI);
+    }
 
     auto emitEpilogue = [&]() {
-        enc.addRspI8(8);
+        if (win64)
+        {
+            enc.addRspI8(56);
+            enc.emitByte(0x5E); // pop rsi
+            enc.emitByte(0x5F); // pop rdi
+        }
+        else
+        {
+            enc.addRspI8(8);
+        }
         enc.emitByte(0x41);
         enc.emitByte(0x5D); // pop r13
         enc.emitByte(0x41);
@@ -187,43 +208,59 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             uint64_t meta = (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(ins.immI)))) |
                             (static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(ins.argc))) << 16) |
                             ((upvalCount & 0xFFFFu) << 32) | (accessMod << 48);
-            enc.movRR(Reg::RDI, Reg::R13);
-            enc.leaRipSymbol(Reg::RSI, ins.symbol);
-            rodataLEA(Reg::RDX, ins.strArg);
-            enc.movRI64(Reg::RCX, meta);
-            enc.movRR(Reg::R8, Reg::R12);
-            if (upvalCount > 0)
-                rodataLEA(Reg::R9, ins.upvalDesc);
+            if (win64)
+            {
+                enc.movRR(Reg::RCX, Reg::R13);
+                enc.leaRipSymbol(Reg::RDX, ins.symbol);
+                rodataLEA(Reg::R8, ins.strArg);
+                enc.movRI64(Reg::R9, meta);
+                enc.movMRD(Reg::RSP, 32, Reg::R12);
+                if (upvalCount > 0)
+                    rodataLEA(Reg::RAX, ins.upvalDesc);
+                else
+                    enc.movRI32(Reg::RAX, 0);
+                enc.movMRD(Reg::RSP, 40, Reg::RAX);
+            }
             else
-                enc.movRI32(Reg::R9, 0);
+            {
+                enc.movRR(Reg::RDI, Reg::R13);
+                enc.leaRipSymbol(Reg::RSI, ins.symbol);
+                rodataLEA(Reg::RDX, ins.strArg);
+                enc.movRI64(Reg::RCX, meta);
+                enc.movRR(Reg::R8, Reg::R12);
+                if (upvalCount > 0)
+                    rodataLEA(Reg::R9, ins.upvalDesc);
+                else
+                    enc.movRI32(Reg::R9, 0);
+            }
             emitCallRuntimeSym("aot_make_closure_with_upvalues_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
         }
         case IROp::GetUpvalue: {
-            enc.movRR(Reg::RDI, Reg::R13);
-            enc.movRI32(Reg::RSI, ins.slot);
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+            enc.movRI32(win64 ? Reg::RDX : Reg::RSI, ins.slot);
             emitCallRuntimeSym("aot_get_upvalue_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
         }
         case IROp::SetUpvalue: {
-            enc.movRR(Reg::RDI, Reg::R13);
-            enc.movRI32(Reg::RSI, ins.slot);
-            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+            enc.movRI32(win64 ? Reg::RDX : Reg::RSI, ins.slot);
+            enc.movsdRM(win64 ? XReg::XMM2 : XReg::XMM0, Reg::R12, slotOff(ins.src1));
             emitCallRuntimeSym("aot_set_upvalue_helper");
             break;
         }
         case IROp::CloseUpvalue: {
-            enc.movRR(Reg::RDI, Reg::R12);
-            enc.movRI32(Reg::RSI, ins.slot);
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R12);
+            enc.movRI32(win64 ? Reg::RDX : Reg::RSI, ins.slot);
             emitCallRuntimeSym("aot_close_upvalues_helper");
             break;
         }
         case IROp::BuildList:
         case IROp::BuildMap: {
-            enc.leaRM(Reg::RDI, Reg::R12, slotOff(ins.src1));
-            enc.movRI32(Reg::RSI, ins.argc);
+            enc.leaRM(win64 ? Reg::RCX : Reg::RDI, Reg::R12, slotOff(ins.src1));
+            enc.movRI32(win64 ? Reg::RDX : Reg::RSI, ins.argc);
             emitCallRuntimeSym(ins.op == IROp::BuildList ? "aot_build_list_helper" : "aot_build_map_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
@@ -245,8 +282,8 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             break;
         }
         case IROp::CreateClass: {
-            rodataLEA(Reg::RDI, ins.strArg);
-            enc.movRI32(Reg::RSI, ins.immI);
+            rodataLEA(win64 ? Reg::RCX : Reg::RDI, ins.strArg);
+            enc.movRI32(win64 ? Reg::RDX : Reg::RSI, ins.immI);
             emitCallRuntimeSym("aot_create_class_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
@@ -260,32 +297,32 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         }
         case IROp::FieldModifier: {
             enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-            rodataLEA(Reg::RDI, ins.strArg);
-            enc.movRI32(Reg::RSI, ins.immI);
+            rodataLEA(win64 ? Reg::RDX : Reg::RDI, ins.strArg);
+            enc.movRI32(win64 ? Reg::R8 : Reg::RSI, ins.immI);
             emitCallRuntimeSym("aot_field_modifier_helper");
             break;
         }
         case IROp::BindMethod: {
             enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
             enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-            rodataLEA(Reg::RDI, ins.strArg);
-            enc.movRI32(Reg::RSI, ins.immI);
+            rodataLEA(win64 ? Reg::R8 : Reg::RDI, ins.strArg);
+            enc.movRI32(win64 ? Reg::R9 : Reg::RSI, ins.immI);
             emitCallRuntimeSym("aot_bind_method_helper");
             break;
         }
         case IROp::PropertyGet: {
-            enc.movRR(Reg::RDI, Reg::R13);
-            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-            rodataLEA(Reg::RSI, ins.strArg);
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+            enc.movsdRM(win64 ? XReg::XMM1 : XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            rodataLEA(win64 ? Reg::R8 : Reg::RSI, ins.strArg);
             emitCallRuntimeSym("aot_property_get_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
         }
         case IROp::PropertySet: {
-            enc.movRR(Reg::RDI, Reg::R13);
-            enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-            rodataLEA(Reg::RSI, ins.strArg);
-            enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+            enc.movsdRM(win64 ? XReg::XMM1 : XReg::XMM0, Reg::R12, slotOff(ins.src1));
+            rodataLEA(win64 ? Reg::R8 : Reg::RSI, ins.strArg);
+            enc.movsdRM(win64 ? XReg::XMM3 : XReg::XMM1, Reg::R12, slotOff(ins.src2));
             emitCallRuntimeSym("aot_property_set_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
@@ -293,7 +330,7 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         case IROp::GetSuper: {
             enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
             enc.movsdRM(XReg::XMM1, Reg::R12, slotOff(ins.src2));
-            rodataLEA(Reg::RDI, ins.strArg);
+            rodataLEA(win64 ? Reg::R8 : Reg::RDI, ins.strArg);
             emitCallRuntimeSym("aot_get_super_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
@@ -309,9 +346,9 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         }
         case IROp::ConstStr: {
             // aot_make_string_helper(vm, rodata_ptr, byte_len)
-            enc.movRR(Reg::RDI, Reg::R13);
-            rodataLEA(Reg::RSI, ins.strArg);
-            enc.movRI32(Reg::RDX, static_cast<int32_t>(ins.strArg.size()));
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+            rodataLEA(win64 ? Reg::RDX : Reg::RSI, ins.strArg);
+            enc.movRI32(win64 ? Reg::R8 : Reg::RDX, static_cast<int32_t>(ins.strArg.size()));
             emitCallRuntimeSym("aot_make_string_helper");
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
@@ -522,17 +559,17 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             const std::string &sym = ins.symbol;
             if (sym == "aot_call_helper")
             {
-                enc.movRR(Reg::RDI, Reg::R13);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
-                enc.leaRM(Reg::RSI, Reg::R12, slotOff(ins.src1));
-                enc.movRI32(Reg::RDX, ins.argc);
+                enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+                enc.movsdRM(win64 ? XReg::XMM1 : XReg::XMM0, Reg::R12, slotOff(ins.src1));
+                enc.leaRM(win64 ? Reg::R8 : Reg::RSI, Reg::R12, slotOff(ins.src1));
+                enc.movRI32(win64 ? Reg::R9 : Reg::RDX, ins.argc);
                 emitCallRuntimeSym(sym);
                 enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             }
             else if (sym == "aot_get_global_helper")
             {
-                enc.movRR(Reg::RDI, Reg::R13);
-                rodataLEA(Reg::RSI, ins.strArg);
+                enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+                rodataLEA(win64 ? Reg::RDX : Reg::RSI, ins.strArg);
                 emitCallRuntimeSym(sym);
                 enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             }
@@ -548,9 +585,9 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
             const std::string &sym = ins.symbol;
             if (sym == "jit_set_global_helper" || sym == "aot_set_global_helper")
             {
-                enc.movRR(Reg::RDI, Reg::R13);
-                rodataLEA(Reg::RSI, ins.strArg);
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
+                enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+                rodataLEA(win64 ? Reg::RDX : Reg::RSI, ins.strArg);
+                enc.movsdRM(win64 ? XReg::XMM2 : XReg::XMM0, Reg::R12, slotOff(ins.src1));
                 emitCallRuntimeSym(sym);
             }
             else
@@ -563,14 +600,16 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
         }
         case IROp::CallDirect: {
             // Direct call to another AOT function (recursive call).
-            // rdi=vm, rsi=args, edx=argc, xmm0=args[1].
-            enc.movRR(Reg::RDI, Reg::R13);
-            enc.movRR(Reg::RSI, Reg::R12);
-            enc.movRI32(Reg::RDX, ins.argc);
+            // SysV: rdi=vm, rsi=args, edx=argc, xmm0=args[1].
+            // Win64: rcx=vm, rdx=args, r8d=argc, xmm3=args[1].
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+            enc.movRR(win64 ? Reg::RDX : Reg::RSI, Reg::R12);
+            enc.movRI32(win64 ? Reg::R8 : Reg::RDX, ins.argc);
+            XReg nReg = win64 ? XReg::XMM3 : XReg::XMM0;
             if (ins.argc > 0)
-                enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(1));
+                enc.movsdRM(nReg, Reg::R12, slotOff(1));
             else
-                enc.xorpsRR(XReg::XMM0, XReg::XMM0);
+                enc.xorpsRR(nReg, nReg);
             emitCallRuntimeSym(ins.symbol);
             enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
             break;
@@ -622,7 +661,7 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir)
     for (auto &stub : errStubs)
     {
         bindHere(stub.label);
-        enc.movRI32(Reg::RDI, stub.kind);
+        enc.movRI32(win64 ? Reg::RCX : Reg::RDI, stub.kind);
         enc.callSymbol("aot_type_error_helper");
         enc.emitByte(0xCC); // INT3: unreachable
     }

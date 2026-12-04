@@ -63,13 +63,25 @@ struct BackendResult
     std::string error;
 };
 
+enum class TargetAbi
+{
+    SysV,
+    Win64,
+};
+
+#if defined(_WIN32)
+static constexpr TargetAbi kDefaultTargetAbi = TargetAbi::Win64;
+#else
+static constexpr TargetAbi kDefaultTargetAbi = TargetAbi::SysV;
+#endif
+
 class X64ObjectBackend
 {
   public:
     // Build a relocatable function from an IRFunction. The function's
     // `name` becomes the public symbol (mangled) that the rest of the
     // AOT binary / linker will resolve against.
-    static BackendResult compile(const IRFunction &ir);
+    static BackendResult compile(const IRFunction &ir, TargetAbi abi = kDefaultTargetAbi);
 
   private:
     // Implementation lives in X64ObjectBackend.cpp. We don't expose
