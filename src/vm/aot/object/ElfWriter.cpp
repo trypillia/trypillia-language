@@ -22,6 +22,7 @@ static constexpr uint16_t ET_REL = 1;
 
 // e_machine
 static constexpr uint16_t EM_X86_64 = 62;
+static constexpr uint16_t EM_AARCH64 = 183;
 
 // e_version
 static constexpr uint32_t EV = 1;
@@ -228,13 +229,13 @@ static void writeRela(std::ofstream &out, const Elf64Rela &r)
 }
 
 bool ElfWriter::write(const std::string &path, const x64::BackendResult &func, const std::vector<Symbol> &extraUndefined,
-                      std::string &err)
+                      std::string &err, TargetArch arch)
 {
-    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err);
+    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err, arch);
 }
 
 bool ElfWriter::write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
-                      const std::vector<Symbol> &extraUndefined, std::string &err)
+                      const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
     if (funcs.empty())
     {
@@ -338,7 +339,20 @@ bool ElfWriter::write(const std::string &path, const std::vector<x64::BackendRes
         if (textData.size() % 16)
         {
             size_t pad = 16 - (textData.size() % 16);
-            textData.insert(textData.end(), pad, 0x90);
+            if (arch == TargetArch::AArch64)
+            {
+                static const uint8_t arm64Nop[4] = {0x1F, 0x20, 0x03, 0xD5};
+                while (pad >= 4)
+                {
+                    textData.insert(textData.end(), arm64Nop, arm64Nop + 4);
+                    pad -= 4;
+                }
+                textData.insert(textData.end(), pad, 0);
+            }
+            else
+            {
+                textData.insert(textData.end(), pad, 0x90);
+            }
         }
         funcOffsets.push_back(textData.size());
         textData.insert(textData.end(), fn.code.begin(), fn.code.end());
@@ -495,7 +509,7 @@ bool ElfWriter::write(const std::string &path, const std::vector<x64::BackendRes
     ehdr.e_ident[6] = EV_CURRENT;
     ehdr.e_ident[7] = ELFOSABI_NONE;
     ehdr.e_type = ET_REL;
-    ehdr.e_machine = EM_X86_64;
+    ehdr.e_machine = (arch == TargetArch::AArch64) ? EM_AARCH64 : EM_X86_64;
     ehdr.e_version = EV;
     ehdr.e_ehsize = sizeof(Elf64Ehdr);
     ehdr.e_shentsize = sizeof(Elf64Shdr);
