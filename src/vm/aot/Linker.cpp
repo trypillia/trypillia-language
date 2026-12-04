@@ -17,7 +17,11 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     // references the entry symbol directly. So the linker will
     // resolve it as part of the regular symbol resolution.
     std::ostringstream cmd;
+#if defined(__APPLE__)
+    cmd << "c++ -arch x86_64";
+#else
     cmd << "c++";
+#endif
     for (const auto &obj : objectFiles)
     {
         cmd << " '" << obj << "'";
@@ -35,6 +39,14 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     {
         cmd << " -L'" << rtDir << "'";
     }
+#if defined(__APPLE__)
+    cmd << " -ltrypillia_rt -ltrypillia_core";
+    if (!rtDir.empty())
+    {
+        cmd << " -L'" << rtDir << "/_deps/mbedtls-build/library'";
+    }
+    cmd << " -lmbedtls -lmbedx509 -lmbedcrypto -lffi -lm -lpthread";
+#else
     cmd << " -Wl,--start-group -ltrypillia_rt -ltrypillia_core -Wl,--end-group";
     // Transitive dependencies of trypillia_core (must come after the group).
     // mbedtls is built via FetchContent into _deps/mbedtls-build/library/
@@ -47,6 +59,7 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     // ld silently marks the whole executable's stack as executable.
     cmd << " -Wl,-z,noexecstack";
     cmd << " -lmbedtls -lmbedx509 -lmbedcrypto -lffi -ldl -latomic -lm -lpthread";
+#endif
     for (const auto &a : ccArgs)
     {
         cmd << " " << a;
