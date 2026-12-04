@@ -62,4 +62,40 @@ describe("JIT", fn() {
             i = i + 1;
         }
     });
+
+    it("reads a local updated after capture before and after warmup", fn() {
+        fn makeReader() {
+            let x = 1;
+            fn readUpdated() { return x; }
+            x = 2;
+            return readUpdated;
+        }
+        let i = 0;
+        while (i <= 100) {
+            let read = makeReader();
+            assertEq(read(), 2);
+            i = i + 1;
+        }
+    });
+
+    it("shares mutations within a counter and isolates factory calls", fn() {
+        fn makeCounterPair() {
+            let x = 0;
+            fn incrementCounter() { x = x + 1; }
+            fn readCounter() { return x; }
+            return [incrementCounter, readCounter];
+        }
+        let previous = makeCounterPair();
+        let i = 0;
+        while (i <= 100) {
+            let current = makeCounterPair();
+            assertEq(current[1](), 0);
+            previous[0]();
+            previous[0]();
+            assertEq(previous[1](), 2);
+            assertEq(current[1](), 0);
+            previous = current;
+            i = i + 1;
+        }
+    });
 });
