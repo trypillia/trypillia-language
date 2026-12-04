@@ -46,11 +46,13 @@ class UniversalEmitter : public JitEmitter
     std::map<size_t, std::vector<struct sljit_jump *>> unresolvedJumps;
     std::vector<char *> ownedStrings;
     std::vector<VMValue **> ownedCells;
-    std::set<std::string> stringPool;
 
-    const char *cacheString(const std::string &s)
+    static const char *cacheString(const std::string &s)
     {
-        auto [it, inserted] = stringPool.insert(s);
+        // Intentionally heap-allocated and immortal: JIT machine code embeds raw
+        // `const char *` pointers as immediates that outlive `UniversalEmitter`.
+        static auto *stringPool = new std::set<std::string>();
+        auto [it, inserted] = stringPool->insert(s);
         return it->c_str();
     }
 
