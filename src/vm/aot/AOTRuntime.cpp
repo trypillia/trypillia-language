@@ -73,7 +73,7 @@ double toBits(const VMValue &v)
     }
     std::cout.flush();
     std::cerr << "\nPanic: " << message << "\n\n";
-    std::cerr << "Traceback (most recent call last):\n  in <aot-compiled script>\n";
+    std::cerr << "Traceback (most recent call last):\n  in <compiled script>\n";
     std::cerr.flush();
     std::exit(1);
 }
