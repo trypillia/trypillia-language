@@ -881,9 +881,9 @@ class UniversalEmitter : public JitEmitter
         // Load value from stack into FR0 (first float arg)
         sljit_emit_fop1(compiler, SLJIT_MOV_F64, SLJIT_FR0, 0, SLJIT_MEM1(SLJIT_S1), stackOffset * sizeof(double));
         // Call jit_type_check_helper(vm_ptr, value) -> returns int (1=number, 0=not)
-        sljit_emit_icall(compiler, SLJIT_CALL, SLJIT_ARGS2(W, W, F64), SLJIT_IMM, (sljit_sw)jit_type_check_helper);
+        sljit_emit_icall(compiler, SLJIT_CALL, SLJIT_ARGS2(32, W, F64), SLJIT_IMM, (sljit_sw)jit_type_check_helper);
         // Check if return value is 0 (not a number -> fail)
-        *outFailJump = sljit_emit_cmp(compiler, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
+        *outFailJump = sljit_emit_cmp(compiler, SLJIT_EQUAL | SLJIT_32, SLJIT_R0, 0, SLJIT_IMM, 0);
     }
 
     void emitDeoptPath(std::vector<struct sljit_jump *> &deoptJumps) override
