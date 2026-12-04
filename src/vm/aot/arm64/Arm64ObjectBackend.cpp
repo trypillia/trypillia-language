@@ -429,7 +429,7 @@ x64::BackendResult Arm64ObjectBackend::compile(const IRFunction &ir)
             enc.ldrD(VReg::D0, Reg::X19, slotOff(ins.src1));
             enc.ldrD(VReg::D1, Reg::X19, slotOff(ins.src2));
             enc.blSymbol("aot_values_equal_helper");
-            enc.movRR(Reg::X9, Reg::X0);
+            enc.andRR32(Reg::X9, Reg::X0, Reg::X0); // zero-extend W0 -> X9
             bindHere(merge);
             if (ins.op == IROp::CmpNe)
             {
