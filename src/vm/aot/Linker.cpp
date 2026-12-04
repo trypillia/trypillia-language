@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <sstream>
 #include <string>
 
@@ -39,7 +40,27 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     }
     cmd << " trypillia_rt.lib trypillia_core.lib mbedtls.lib mbedx509.lib mbedcrypto.lib";
 #if defined(TRYPILLIA_ENABLE_FFI)
-    cmd << " libffi.lib";
+    {
+        std::string vcpkgLib;
+        if (const char *vcpkgRoot = std::getenv("VCPKG_ROOT"))
+        {
+            std::string cand = std::string(vcpkgRoot) + "/installed/x64-windows-static/lib";
+            if (std::filesystem::exists(cand))
+                vcpkgLib = cand;
+        }
+        if (vcpkgLib.empty() && std::filesystem::exists("C:/vcpkg/installed/x64-windows-static/lib"))
+        {
+            vcpkgLib = "C:/vcpkg/installed/x64-windows-static/lib";
+        }
+        if (!vcpkgLib.empty())
+        {
+            cmd << " /LIBPATH:\"" << vcpkgLib << "\"";
+        }
+        if (!vcpkgLib.empty() && std::filesystem::exists(vcpkgLib + "/ffi.lib"))
+            cmd << " ffi.lib";
+        else
+            cmd << " libffi.lib";
+    }
 #endif
     cmd << " ws2_32.lib bcrypt.lib";
     for (const auto &a : ccArgs)
