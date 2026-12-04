@@ -71,6 +71,18 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
         compiled.push_back(std::move(be));
     }
 
+    // Emit native `main(int argc, char **argv)` stub directly into the AOT object
+    // (eliminates generating trampoline.c and invoking a separate C compiler).
+    {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        auto mainBe = arm64::Arm64ObjectBackend::compileMainStub(compiled[0].entrySymbol);
+#else
+        auto mainBe = x64::X64ObjectBackend::compileMainStub(compiled[0].entrySymbol);
+#endif
+        definedSymbols.insert(mainBe.entrySymbol);
+        compiled.push_back(std::move(mainBe));
+    }
+
     // Collect external undefined symbols referenced by relocations across all functions.
     std::set<std::string> undef;
     for (const auto &be : compiled)
@@ -109,15 +121,11 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
 
 #if defined(_WIN32)
     std::string objPath = scratch + "/aot.obj";
-    std::string trampolineC = scratch + "/trampoline.c";
-    std::string trampolineO = scratch + "/trampoline.obj";
 #else
     std::string objPath = scratch + "/aot.o";
-    std::string trampolineC = scratch + "/trampoline.c";
-    std::string trampolineO = scratch + "/trampoline.o";
 #endif
 
-    // Write the multi-function AOT object file
+    // Write the multi-function AOT object file (including native `main` stub)
 #if defined(_WIN32)
     if (!object::CoffWriter::write(objPath, compiled, undefList, outError))
     {
@@ -135,36 +143,8 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
     }
 #endif
 
-    // Write the C trampoline (constructor that calls
-    // trypillia_aot_set_entry_fn(&entry))
-    if (!writeEntryTrampolineC(trampolineC, compiled[0].entrySymbol, outError))
-    {
-        return false;
-    }
-
-    // Compile the trampoline C -> object file using the system C compiler.
-    {
-#if defined(_WIN32)
-        std::string cmd = "cl /nologo /c /Fo\"" + trampolineO + "\" \"" + trampolineC + "\" 2>&1";
-#elif defined(__APPLE__)
-#if defined(__aarch64__)
-        std::string cmd = "cc -arch arm64 -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
-#else
-        std::string cmd = "cc -arch x86_64 -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
-#endif
-#else
-        std::string cmd = "cc -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
-#endif
-        int rc = std::system(cmd.c_str());
-        if (rc != 0)
-        {
-            outError = "compiling trampoline C failed: " + cmd;
-            return false;
-        }
-    }
-
     // Link everything into the final executable.
-    std::vector<std::string> objects = {objPath, trampolineO};
+    std::vector<std::string> objects = {objPath};
     return Linker::link(outPath, objects, opt.rtLibPath, opt.ccArgs, outError);
 }
 
