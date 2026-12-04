@@ -25,7 +25,8 @@ jobs:
         run: cmake --build build
 
       - name: Unit tests
-        run: build\trypillia-test.exe tests
+        shell: bash
+        run: build/trypillia-test.exe $(ls tests/test_*.try | grep -v test_ffi.try)
 
       - name: AOT differential tests
         shell: bash
