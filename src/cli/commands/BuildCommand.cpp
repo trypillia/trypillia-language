@@ -32,10 +32,15 @@ static std::string findRuntimeLibrary(const std::string &exePath)
     }
     namespace fs = std::filesystem;
     fs::path exeDir = fs::path(exePath).parent_path();
-    fs::path p1 = exeDir / "libtrypillia_rt.a";
+#if defined(_WIN32)
+    constexpr const char *rtLibName = "trypillia_rt.lib";
+#else
+    constexpr const char *rtLibName = "libtrypillia_rt.a";
+#endif
+    fs::path p1 = exeDir / rtLibName;
     if (fs::exists(p1))
         return p1.string();
-    fs::path p2 = exeDir / ".." / "lib" / "libtrypillia_rt.a";
+    fs::path p2 = exeDir / ".." / "lib" / rtLibName;
     if (fs::exists(p2))
         return fs::weakly_canonical(p2).string();
     return "";
@@ -103,9 +108,10 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
 
     if (aotMode)
     {
-#if !(defined(__linux__) && (defined(__x86_64__) || defined(_M_X64)))
-        std::cerr << "Error: --aot currently only targets x86-64 Linux (it emits an x86-64 ELF object and "
-                     "links it with the host C++ toolchain). Omit --aot on this platform."
+#if !((defined(__linux__) || defined(__APPLE__) || defined(_WIN32)) && \
+      (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)))
+        std::cerr << "Error: --aot currently only targets x86-64 and ARM64 on Linux, macOS, and Windows. "
+                     "Omit --aot on this platform."
                   << std::endl;
         return 1;
 #endif
