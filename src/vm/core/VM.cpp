@@ -431,7 +431,9 @@ InterpretResult VM::run(int targetFrameDepth)
             VMValue a = pop();
             if (a.isNumber() && b.isNumber())
             {
-                push(static_cast<double>(static_cast<int32_t>(a.asNumber()) << static_cast<int32_t>(b.asNumber())));
+                int32_t ia = static_cast<int32_t>(a.asNumber());
+                int32_t ib = static_cast<int32_t>(b.asNumber());
+                push(static_cast<double>(static_cast<int32_t>(static_cast<uint32_t>(ia) << (ib & 31))));
             }
             else
             {
@@ -444,7 +446,9 @@ InterpretResult VM::run(int targetFrameDepth)
             VMValue a = pop();
             if (a.isNumber() && b.isNumber())
             {
-                push(static_cast<double>(static_cast<int32_t>(a.asNumber()) >> static_cast<int32_t>(b.asNumber())));
+                int32_t ia = static_cast<int32_t>(a.asNumber());
+                int32_t ib = static_cast<int32_t>(b.asNumber());
+                push(static_cast<double>(ia >> (ib & 31)));
             }
             else
             {
