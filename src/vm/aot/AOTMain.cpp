@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../../native/os/OS.h"
 #include "../core/VM.h"
 
 namespace trypillia::aot
@@ -71,20 +72,15 @@ extern "C" int trypillia_aot_main(int argc, char **argv)
         return 1;
     }
 
+    StdLib::OSModule::commandLineArgs.clear();
+    for (int i = 1; i < argc; ++i)
+    {
+        StdLib::OSModule::commandLineArgs.push_back(argv[i]);
+    }
+    (void)g_entry_symbol;
+
     VM vm;
     vm.aotCallClosureFn = &aot_vm_call_closure_bridge;
-    // args layout: slot 0 = callee (unused here, the user called us
-    // directly), slot 1..argc = script arguments (strings).
-    //
-    // We mirror what the bytecode-VM does for `print("...")`: it
-    // doesn't pre-populate args[] with command-line args; scripts
-    // access them via the standard library (e.g. `args` global).
-    // For AOT Phase 1, we do not wire up the script-args path —
-    // this is consistent with the build target being "compiled
-    // numeric/scripting work", not "full CLI parity".
-    (void)argc;
-    (void)argv;
-    (void)g_entry_symbol;
 
     // Provide a 256-slot scratch args buffer.  All AOT-compiled
     // functions assume args_ptr points to a buffer of at least
