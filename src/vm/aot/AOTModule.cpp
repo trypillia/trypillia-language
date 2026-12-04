@@ -12,6 +12,7 @@
 #include "AOTTrampoline.h"
 #include "IRLowering.h"
 #include "Linker.h"
+#include "arm64/Arm64ObjectBackend.h"
 #include "object/CoffWriter.h"
 #include "object/ElfWriter.h"
 #include "object/MachOWriter.h"
@@ -49,7 +50,11 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
             return false;
         }
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+        auto be = arm64::Arm64ObjectBackend::compile(ir);
+#else
         auto be = x64::X64ObjectBackend::compile(ir);
+#endif
         if (!be.ok)
         {
             outError = "backend failed for '" + fn->name + "': " + be.error;
@@ -140,7 +145,11 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
 #if defined(_WIN32)
         std::string cmd = "cl /nologo /c /Fo\"" + trampolineO + "\" \"" + trampolineC + "\" 2>&1";
 #elif defined(__APPLE__)
+#if defined(__aarch64__)
+        std::string cmd = "cc -arch arm64 -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
+#else
         std::string cmd = "cc -arch x86_64 -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
+#endif
 #else
         std::string cmd = "cc -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
 #endif
