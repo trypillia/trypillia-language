@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 
+#include "../jit/JitFrame.h"
 #include "../memory/ObjectRuntime.h"
 #include "VM.h"
 
@@ -258,34 +259,18 @@ bool VM::executeCall(uint8_t argCount)
 
         if (nativeJitFunc)
         {
-            std::vector<double> jitArgs(2048, 0.0);
-            for (int i = 0; i <= argCount; ++i)
-            {
-                VMValue arg = peek(argCount - i);
-                double raw;
-                memcpy((void *)&raw, &arg, sizeof(double));
-                jitArgs[i] = raw;
-            }
-
-            // Guard: JIT assumes all values are numbers; fall back to
-            // interpreter if any argument is not a number
-            bool allNumbers = true;
-            for (int i = 1; i <= argCount; i++)
-            {
-                VMValue val;
-                memcpy((void *)&val, &jitArgs[i], sizeof(double));
-                if (!val.isNumber())
-                {
-                    allNumbers = false;
-                    break;
-                }
-            }
-
+            const VMValue *args = stackTop - argCount - 1;
+            const bool allNumbers = std::all_of(args + 1, args + argCount + 1,
+                                                [](const VMValue &arg) { return arg.isNumber(); });
             if (allNumbers)
             {
+                JitFrame frame(function->jitFrameSlots, argCount);
+                double *jitArgs = frame.data();
+                static_assert(sizeof(double) == sizeof(VMValue));
+                std::memcpy(jitArgs, args, (argCount + 1) * sizeof(VMValue));
                 jitClosure = closure;
                 jitDeoptNeeded = false;
-                double result = nativeJitFunc(this, jitArgs.data(), argCount, argCount > 0 ? jitArgs[1] : 0.0);
+                double result = nativeJitFunc(this, jitArgs, argCount, argCount > 0 ? jitArgs[1] : 0.0);
                 jitClosure = nullptr;
                 if (jitDeoptNeeded)
                 {

@@ -2,6 +2,7 @@
 #include <cstring>
 #include <vector>
 
+#include "JitFrame.h"
 #include "../core/VM.h"
 #include "../memory/ObjectRuntime.h"
 
@@ -78,11 +79,12 @@ extern "C" double jit_call_helper(void *vm_ptr, double callee_val, double *args,
             if (it != vm->compiledFuncs.end() && it->second != nullptr)
             {
                 JitFunc nativeJitFunc = it->second;
-                std::vector<double> freshArgs(argCount + 1 > 256 ? argCount + 1 : 256);
-                std::memcpy((void *)freshArgs.data(), args, (argCount + 1) * sizeof(double));
+                JitFrame frame(function->jitFrameSlots, argCount);
+                double *freshArgs = frame.data();
+                std::memcpy((void *)freshArgs, args, (argCount + 1) * sizeof(double));
                 vm->jitClosure = closure;
                 vm->jitDeoptNeeded = false;
-                double jitRes = nativeJitFunc(vm, freshArgs.data(), argCount, argCount > 0 ? freshArgs[1] : 0.0);
+                double jitRes = nativeJitFunc(vm, freshArgs, argCount, argCount > 0 ? freshArgs[1] : 0.0);
                 vm->jitClosure = savedJitClosure;
                 if (!vm->jitDeoptNeeded)
                 {
