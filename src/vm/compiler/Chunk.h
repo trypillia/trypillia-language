@@ -230,6 +230,7 @@ struct ObjFunction : public Obj
     int upvalueCount = 0;
     int callCount = 0;
     void *jitAddr = nullptr;
+    int jitFrameSlots = 0;
 
     ObjFunction() : Obj(ObjType::OBJ_FUNCTION), arity(0), maxArity(0), upvalueCount(0), callCount(0), jitAddr(nullptr)
     {

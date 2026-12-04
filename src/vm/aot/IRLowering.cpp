@@ -1,5 +1,6 @@
 #include "IRLowering.h"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <set>
@@ -258,7 +259,9 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         outError = "too many locals";
         return false;
     }
-    (void)capturedLocals; // Phase 1 AOT does not support closures; warn-only
+    out.frameSlots = std::max(maxLocal, function->maxArity) + 1;
+    if (!capturedLocals.empty())
+        out.frameSlots = std::max(out.frameSlots, *capturedLocals.rbegin() + 1);
 
     out.maxLocal = maxLocal;
 
@@ -1250,6 +1253,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             outError = std::string("unsupported opcode during IR lowering: ") + std::to_string(op);
             return false;
         }
+        out.frameSlots = std::max(out.frameSlots, sp);
     }
 
     // Forward jumps whose target is the end of the bytecode.

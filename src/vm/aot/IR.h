@@ -128,6 +128,7 @@ struct IRFunction
     int arity = 0;
     int maxArity = 0;
     int maxLocal = 0;
+    int frameSlots = 1;
 
     std::vector<IRInstr> code;
     // `labels[i]` is a forward/backward label (target of Jump/JumpIfFalse).

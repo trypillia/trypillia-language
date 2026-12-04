@@ -17,5 +17,6 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
         return nullptr;
 
     trypillia::aot::IROptimizer::optimize(ir);
+    function->jitFrameSlots = ir.frameSlots;
     return trypillia::jit::SljitIRBackend::compile(ir);
 }
