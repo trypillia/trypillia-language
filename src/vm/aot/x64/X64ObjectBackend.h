@@ -83,6 +83,10 @@ class X64ObjectBackend
     // AOT binary / linker will resolve against.
     static BackendResult compile(const IRFunction &ir, TargetAbi abi = kDefaultTargetAbi);
 
+    // Emit a native `main(int argc, char **argv)` stub that installs `entrySymbol`
+    // via `trypillia_aot_set_entry_fn` and tail-delegates to `trypillia_aot_main`.
+    static BackendResult compileMainStub(const std::string &entrySymbol, TargetAbi abi = kDefaultTargetAbi);
+
   private:
     // Implementation lives in X64ObjectBackend.cpp. We don't expose
     // the per-instruction emitters because the IR-to-x86 translation

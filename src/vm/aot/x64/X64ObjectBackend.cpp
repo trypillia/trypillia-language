@@ -692,4 +692,51 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir, TargetAbi abi)
     return out;
 }
 
+BackendResult X64ObjectBackend::compileMainStub(const std::string &entrySymbol, TargetAbi abi)
+{
+    const bool win64 = (abi == TargetAbi::Win64);
+    BackendResult out;
+    out.entrySymbol = "main";
+    Encoder enc;
+
+    enc.emitByte(0x41);
+    enc.emitByte(0x54); // push r12
+    enc.emitByte(0x41);
+    enc.emitByte(0x55); // push r13
+    if (win64)
+    {
+        enc.subRspI8(40); // 32B shadow space + 8B alignment
+        enc.movRR(Reg::R12, Reg::RCX);
+        enc.movRR(Reg::R13, Reg::RDX);
+        enc.leaRipSymbol(Reg::RCX, entrySymbol);
+        enc.callSymbol("trypillia_aot_set_entry_fn");
+        enc.movRR(Reg::RCX, Reg::R12);
+        enc.movRR(Reg::RDX, Reg::R13);
+        enc.callSymbol("trypillia_aot_main");
+        enc.addRspI8(40);
+    }
+    else
+    {
+        enc.subRspI8(8);
+        enc.movRR(Reg::R12, Reg::RDI);
+        enc.movRR(Reg::R13, Reg::RSI);
+        enc.leaRipSymbol(Reg::RDI, entrySymbol);
+        enc.callSymbol("trypillia_aot_set_entry_fn");
+        enc.movRR(Reg::RDI, Reg::R12);
+        enc.movRR(Reg::RSI, Reg::R13);
+        enc.callSymbol("trypillia_aot_main");
+        enc.addRspI8(8);
+    }
+    enc.emitByte(0x41);
+    enc.emitByte(0x5D); // pop r13
+    enc.emitByte(0x41);
+    enc.emitByte(0x5C); // pop r12
+    enc.ret();
+
+    out.code = enc.code();
+    out.relocs = enc.relocs();
+    out.ok = true;
+    return out;
+}
+
 } // namespace trypillia::aot::x64
