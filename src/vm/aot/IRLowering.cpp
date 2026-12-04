@@ -421,7 +421,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             {
                 // Non-string object constants (e.g. raw ObjFunction pointers) live on
                 // the compiler-process heap and cannot be embedded directly.
-                outError = "unsupported construct for --aot: unsupported object constant literal.";
+                outError = "unsupported object constant at OP_CONSTANT";
                 return false;
             }
             double raw = 0.0;
@@ -468,7 +468,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             }
             if (val.isObj())
             {
-                outError = "unsupported construct for --aot: unsupported object constant literal.";
+                outError = "unsupported object constant at OP_CONSTANT_WIDE";
                 return false;
             }
             double raw;
@@ -1247,7 +1247,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             break;
         }
         default:
-            outError = std::string("unsupported opcode in --aot: ") + std::to_string(op);
+            outError = std::string("unsupported opcode during IR lowering: ") + std::to_string(op);
             return false;
         }
     }
