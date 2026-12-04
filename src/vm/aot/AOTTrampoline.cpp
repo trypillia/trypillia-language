@@ -54,9 +54,18 @@ bool writeEntryTrampolineC(const std::string &cPath, const std::string &entrySym
     f << "extern void trypillia_aot_set_entry_fn(void *fn);\n";
     f << "extern double " << entrySymbol << "(void *vm, double *args, int argc, double n);\n";
     f << "extern int trypillia_aot_main(int argc, char **argv);\n";
+    f << "#ifdef _MSC_VER\n";
+    f << "#pragma section(\".CRT$XCU\", read)\n";
+    f << "static void __cdecl trypillia_aot_install(void) {\n";
+    f << "    trypillia_aot_set_entry_fn((void *)" << entrySymbol << ");\n";
+    f << "}\n";
+    f << "__declspec(allocate(\".CRT$XCU\")) void (__cdecl *const trypillia_aot_install_ptr)(void) = trypillia_aot_install;\n";
+    f << "#pragma comment(linker, \"/include:trypillia_aot_install_ptr\")\n";
+    f << "#else\n";
     f << "__attribute__((constructor)) static void trypillia_aot_install(void) {\n";
     f << "    trypillia_aot_set_entry_fn((void *)" << entrySymbol << ");\n";
     f << "}\n";
+    f << "#endif\n";
     f << "int main(int argc, char **argv) {\n";
     f << "    return trypillia_aot_main(argc, argv);\n";
     f << "}\n";
