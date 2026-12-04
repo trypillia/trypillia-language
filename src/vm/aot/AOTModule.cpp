@@ -13,6 +13,7 @@
 #include "IRLowering.h"
 #include "Linker.h"
 #include "object/ElfWriter.h"
+#include "object/MachOWriter.h"
 #include "x64/X64ObjectBackend.h"
 
 namespace trypillia::aot
@@ -103,10 +104,17 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
     std::string trampolineO = scratch + "/trampoline.o";
 
     // Write the multi-function AOT .o
+#if defined(__APPLE__)
+    if (!object::MachOWriter::write(objPath, compiled, undefList, outError))
+    {
+        return false;
+    }
+#else
     if (!object::ElfWriter::write(objPath, compiled, undefList, outError))
     {
         return false;
     }
+#endif
 
     // Write the C trampoline (constructor that calls
     // trypillia_aot_set_entry_fn(&entry))
@@ -117,7 +125,11 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
 
     // Compile the trampoline C -> .o using the system cc.
     {
+#if defined(__APPLE__)
+        std::string cmd = "cc -arch x86_64 -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
+#else
         std::string cmd = "cc -c -o '" + trampolineO + "' '" + trampolineC + "' 2>&1";
+#endif
         int rc = std::system(cmd.c_str());
         if (rc != 0)
         {
