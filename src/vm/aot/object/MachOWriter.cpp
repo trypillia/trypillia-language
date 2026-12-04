@@ -14,6 +14,8 @@ namespace trypillia::aot::object
 static constexpr uint32_t MH_MAGIC_64 = 0xfeedfacfu;
 static constexpr uint32_t CPU_TYPE_X86_64 = 0x01000007u;
 static constexpr uint32_t CPU_SUBTYPE_X86_64_ALL = 3u;
+static constexpr uint32_t CPU_TYPE_ARM64 = 0x0100000Cu;
+static constexpr uint32_t CPU_SUBTYPE_ARM64_ALL = 0u;
 static constexpr uint32_t MH_OBJECT = 1u;
 static constexpr uint32_t MH_SUBSECTIONS_VIA_SYMBOLS = 0x00002000u;
 
@@ -40,6 +42,12 @@ static constexpr uint8_t N_SECT = 0x0eu;
 static constexpr uint32_t X86_64_RELOC_UNSIGNED = 0u;
 static constexpr uint32_t X86_64_RELOC_SIGNED = 1u;
 static constexpr uint32_t X86_64_RELOC_BRANCH = 2u;
+
+// ARM64 Mach-O relocation types
+static constexpr uint32_t ARM64_RELOC_UNSIGNED = 0u;
+static constexpr uint32_t ARM64_RELOC_BRANCH26 = 2u;
+static constexpr uint32_t ARM64_RELOC_PAGE21 = 3u;
+static constexpr uint32_t ARM64_RELOC_PAGEOFF12 = 4u;
 
 struct MachHeader64
 {
@@ -170,13 +178,13 @@ struct MachOStrtab
 };
 
 bool MachOWriter::write(const std::string &path, const x64::BackendResult &func,
-                        const std::vector<Symbol> &extraUndefined, std::string &err)
+                        const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
-    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err);
+    return write(path, std::vector<x64::BackendResult>{func}, extraUndefined, err, arch);
 }
 
 bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendResult> &funcs,
-                        const std::vector<Symbol> &extraUndefined, std::string &err)
+                        const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
 {
     if (funcs.empty())
     {
@@ -200,7 +208,20 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
         if (textData.size() % 16)
         {
             size_t pad = 16 - (textData.size() % 16);
-            textData.insert(textData.end(), pad, 0x90);
+            if (arch == TargetArch::AArch64)
+            {
+                static const uint8_t arm64Nop[4] = {0x1F, 0x20, 0x03, 0xD5};
+                while (pad >= 4)
+                {
+                    textData.insert(textData.end(), arm64Nop, arm64Nop + 4);
+                    pad -= 4;
+                }
+                textData.insert(textData.end(), pad, 0);
+            }
+            else
+            {
+                textData.insert(textData.end(), pad, 0x90);
+            }
         }
         funcOffsets.push_back(textData.size());
         textData.insert(textData.end(), fn.code.begin(), fn.code.end());
@@ -318,7 +339,7 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
                 std::memcpy(&textData[loc], &implicitAddend, sizeof(int32_t));
                 ri.r_packed = packReloc(it->second, true, 2, true, rType);
             }
-            else if (r.kind == x64::RelocKind::R_X86_64_64)
+            else if (r.kind == x64::RelocKind::R_X86_64_64 || r.kind == x64::RelocKind::R_AARCH64_ABS64)
             {
                 if (loc + 8 > textData.size())
                 {
@@ -327,11 +348,39 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
                 }
                 int64_t implicitAddend = r.addend;
                 std::memcpy(&textData[loc], &implicitAddend, sizeof(int64_t));
-                ri.r_packed = packReloc(it->second, false, 3, true, X86_64_RELOC_UNSIGNED);
+                uint32_t rType = (arch == TargetArch::AArch64) ? ARM64_RELOC_UNSIGNED : X86_64_RELOC_UNSIGNED;
+                ri.r_packed = packReloc(it->second, false, 3, true, rType);
+            }
+            else if (r.kind == x64::RelocKind::R_AARCH64_CALL26)
+            {
+                if (loc + 4 > textData.size())
+                {
+                    err = "BRANCH26 relocation out of bounds in Mach-O __text";
+                    return false;
+                }
+                ri.r_packed = packReloc(it->second, true, 2, true, ARM64_RELOC_BRANCH26);
+            }
+            else if (r.kind == x64::RelocKind::R_AARCH64_ADR_PREL_PG_HI21)
+            {
+                if (loc + 4 > textData.size())
+                {
+                    err = "PAGE21 relocation out of bounds in Mach-O __text";
+                    return false;
+                }
+                ri.r_packed = packReloc(it->second, true, 2, true, ARM64_RELOC_PAGE21);
+            }
+            else if (r.kind == x64::RelocKind::R_AARCH64_ADD_ABS_LO12_NC)
+            {
+                if (loc + 4 > textData.size())
+                {
+                    err = "PAGEOFF12 relocation out of bounds in Mach-O __text";
+                    return false;
+                }
+                ri.r_packed = packReloc(it->second, false, 2, true, ARM64_RELOC_PAGEOFF12);
             }
             else
             {
-                err = "unsupported relocation kind for Mach-O x86-64";
+                err = "unsupported relocation kind for Mach-O";
                 return false;
             }
             textRelocs.push_back(ri);
@@ -362,8 +411,8 @@ bool MachOWriter::write(const std::string &path, const std::vector<x64::BackendR
     // ---- Write Mach-O header ----
     MachHeader64 hdr{};
     hdr.magic = MH_MAGIC_64;
-    hdr.cputype = CPU_TYPE_X86_64;
-    hdr.cpusubtype = CPU_SUBTYPE_X86_64_ALL;
+    hdr.cputype = (arch == TargetArch::AArch64) ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64;
+    hdr.cpusubtype = (arch == TargetArch::AArch64) ? CPU_SUBTYPE_ARM64_ALL : CPU_SUBTYPE_X86_64_ALL;
     hdr.filetype = MH_OBJECT;
     hdr.ncmds = 3;
     hdr.sizeofcmds = sizeofcmds;
