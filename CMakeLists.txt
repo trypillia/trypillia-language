@@ -48,6 +48,8 @@ list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTModule.
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/IRLowering.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/Linker.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTTrampoline.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm64/Encoder.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm64/Arm64ObjectBackend.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/Encoder.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/X64ObjectBackend.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/object/CoffWriter.cpp")
@@ -127,6 +129,8 @@ add_library(trypillia_aot STATIC
     src/vm/aot/IRLowering.cpp
     src/vm/aot/Linker.cpp
     src/vm/aot/AOTTrampoline.cpp
+    src/vm/aot/arm64/Encoder.cpp
+    src/vm/aot/arm64/Arm64ObjectBackend.cpp
     src/vm/aot/x64/Encoder.cpp
     src/vm/aot/x64/X64ObjectBackend.cpp
     src/vm/aot/object/CoffWriter.cpp
@@ -167,7 +171,7 @@ trypillia_link_whole_aot(trypillia-test)
 # interpreter and through `build --aot`; stdout and exit code must match.
 # AOT output is x86-64 ELF, so these only run on x86-64 Linux.
 enable_testing()
-if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64|ARM64")
     add_test(NAME trypillia_unit COMMAND trypillia-test tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME trypillia_aot_differential
