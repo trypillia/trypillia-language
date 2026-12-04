@@ -140,8 +140,8 @@ target_link_libraries(trypillia_aot PUBLIC trypillia_rt trypillia_core)
 # (GNU-style `-Wl,--whole-archive` is not understood by Apple's ld or MSVC).
 function(trypillia_link_whole_aot target)
     if(MSVC)
-        target_link_libraries(${target} PRIVATE
-            "/WHOLEARCHIVE:$<TARGET_FILE:trypillia_aot>" trypillia_aot trypillia_core trypillia_rt)
+        target_link_libraries(${target} PRIVATE trypillia_aot trypillia_core trypillia_rt)
+        target_link_options(${target} PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:trypillia_aot>")
     elseif(APPLE)
         target_link_libraries(${target} PRIVATE
             "-Wl,-force_load,$<TARGET_FILE:trypillia_aot>" trypillia_aot trypillia_core trypillia_rt)
