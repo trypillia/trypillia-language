@@ -82,14 +82,27 @@ add_library(trypillia_core STATIC ${CORE_SOURCES} ${sljit_SOURCE_DIR}/sljit_src/
 target_include_directories(trypillia_core PUBLIC include ${sljit_SOURCE_DIR}/sljit_src)
 target_link_libraries(trypillia_core PUBLIC mbedtls mbedx509 mbedcrypto)
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(FFI REQUIRED libffi)
+option(TRYPILLIA_ENABLE_FFI "Enable native FFI module (requires libffi)" ON)
 
-# dlopen/dlsym/dlclose for the FFI module (native/ffi/FFI.cpp). CMAKE_DL_LIBS
-# is empty on platforms where these are already part of libc (e.g. modern
-# glibc) and "-ldl" on platforms where a separate library is still required.
-target_link_libraries(trypillia_core PUBLIC ${CMAKE_DL_LIBS} ${FFI_LIBRARIES})
-target_include_directories(trypillia_core PUBLIC ${FFI_INCLUDE_DIRS})
+if(TRYPILLIA_ENABLE_FFI)
+    find_package(unofficial-libffi CONFIG QUIET)
+    if(unofficial-libffi_FOUND)
+        target_link_libraries(trypillia_core PUBLIC unofficial::libffi::libffi)
+    elseif(APPLE)
+        find_library(FFI_LIBRARIES ffi REQUIRED)
+        target_link_libraries(trypillia_core PUBLIC ${FFI_LIBRARIES})
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(FFI REQUIRED libffi)
+        target_link_libraries(trypillia_core PUBLIC ${FFI_LIBRARIES})
+        target_include_directories(trypillia_core PUBLIC ${FFI_INCLUDE_DIRS})
+    endif()
+    # dlopen/dlsym/dlclose for the FFI module (native/ffi/FFI.cpp). CMAKE_DL_LIBS
+    # is empty on platforms where these are already part of libc (e.g. modern
+    # glibc) and "-ldl" on platforms where a separate library is still required.
+    target_link_libraries(trypillia_core PUBLIC ${CMAKE_DL_LIBS})
+    target_compile_definitions(trypillia_core PUBLIC TRYPILLIA_ENABLE_FFI=1)
+endif()
 
 # --- trypillia_rt (Bridge.cpp + AOTMain.cpp) ---
 
