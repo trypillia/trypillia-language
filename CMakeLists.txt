@@ -50,6 +50,7 @@ list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/Linker.cpp
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTTrampoline.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/Encoder.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/X64ObjectBackend.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/object/CoffWriter.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/object/ElfWriter.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/object/MachOWriter.cpp")
 
@@ -128,6 +129,7 @@ add_library(trypillia_aot STATIC
     src/vm/aot/AOTTrampoline.cpp
     src/vm/aot/x64/Encoder.cpp
     src/vm/aot/x64/X64ObjectBackend.cpp
+    src/vm/aot/object/CoffWriter.cpp
     src/vm/aot/object/ElfWriter.cpp
     src/vm/aot/object/MachOWriter.cpp
 )
