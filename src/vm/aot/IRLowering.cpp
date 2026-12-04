@@ -835,18 +835,18 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 return false;
             }
             ObjFunction *child = c->constants[constIdx].asFunction();
-            if (!funcSymbols)
+            std::string nativeSymbol;
+            if (funcSymbols)
             {
-                outError = "unsupported construct for --aot: function symbol table not provided for '" +
-                           child->name + "'";
-                return false;
+                auto symIt = funcSymbols->find(child);
+                if (symIt == funcSymbols->end())
+                {
+                    outError = "internal error: missing AOT symbol for function '" + child->name + "'";
+                    return false;
+                }
+                nativeSymbol = symIt->second;
             }
-            auto symIt = funcSymbols->find(child);
-            if (symIt == funcSymbols->end())
-            {
-                outError = "internal error: missing AOT symbol for function '" + child->name + "'";
-                return false;
-            }
+            size_t opcodeOffset = i - 2;
             if (sp >= 256)
             {
                 outError = "stack overflow at OP_CLOSURE";
@@ -867,13 +867,13 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             IRInstr ins;
             ins.op = IROp::MakeClosure;
             ins.dst = sp;
-            ins.symbol = symIt->second;
+            ins.symbol = nativeSymbol;
             ins.strArg = child->name;
             ins.immI = child->arity;
             ins.argc = child->maxArity;
             ins.slot = static_cast<int>(child->accessModifier);
             ins.upvalDesc = std::move(upvalDesc);
-            ins.sourceBytecodeOffset = i;
+            ins.sourceBytecodeOffset = opcodeOffset;
             out.code.push_back(ins);
             typeStack[sp] = InferredType::CLOSURE;
             sp++;
