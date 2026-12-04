@@ -27,7 +27,15 @@
 
 #include "../StdLib.h"
 
+#ifdef TRYPILLIA_ENABLE_FFI
+
+#if __has_include(<ffi.h>)
 #include <ffi.h>
+#elif __has_include(<ffi/ffi.h>)
+#include <ffi/ffi.h>
+#else
+#include <ffi.h>
+#endif
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -675,6 +683,20 @@ void registerAll(VM *vm)
     ffiClass->statics["nullPointer"] = new ObjNative("nullPointer", 0, ffiNullPointer);
     vm->globals["FFI"] = ffiClass;
 }
+
+#else
+
+namespace StdLib
+{
+namespace FFIModule
+{
+
+void registerAll(VM *vm)
+{
+    (void)vm;
+}
+
+#endif // TRYPILLIA_ENABLE_FFI
 
 void registerSymbols(SymbolTable *scope)
 {
