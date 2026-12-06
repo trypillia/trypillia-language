@@ -1,5 +1,150 @@
 #include "Terminal.h"
 
+#ifdef TRYPILLIA_EMBEDDED
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace StdLib
+{
+namespace TerminalModule
+{
+
+static VMValue terminalNoop(int argCount, VMValue *args)
+{
+    (void)argCount;
+    (void)args;
+    return nullptr;
+}
+
+static VMValue terminalReadChar(int argCount, VMValue *args)
+{
+    (void)argCount;
+    (void)args;
+    int ch = std::fgetc(stdin);
+    if (ch == EOF)
+        return nullptr;
+    return std::string(1, static_cast<char>(ch));
+}
+
+static VMValue terminalWrite(int argCount, VMValue *args)
+{
+    if (argCount == 1 && args[0].isString())
+    {
+        std::string text = args[0].asString()->flatten();
+        std::fputs(text.c_str(), stdout);
+        std::fflush(stdout);
+    }
+    return nullptr;
+}
+
+static VMValue terminalColor(int argCount, VMValue *args)
+{
+    if (argCount == 1 && args[0].isString())
+    {
+        std::string color = args[0].asString()->flatten();
+        const char *code = nullptr;
+        if (color == "black")
+            code = "\033[30m";
+        else if (color == "red")
+            code = "\033[31m";
+        else if (color == "green")
+            code = "\033[32m";
+        else if (color == "yellow")
+            code = "\033[33m";
+        else if (color == "blue")
+            code = "\033[34m";
+        else if (color == "magenta")
+            code = "\033[35m";
+        else if (color == "cyan")
+            code = "\033[36m";
+        else if (color == "white")
+            code = "\033[37m";
+        else if (color == "gray" || color == "grey")
+            code = "\033[90m";
+
+        if (code)
+        {
+            std::fputs(code, stdout);
+            std::fflush(stdout);
+        }
+    }
+    return nullptr;
+}
+
+static VMValue terminalReset(int argCount, VMValue *args)
+{
+    (void)argCount;
+    (void)args;
+    std::fputs("\033[0m", stdout);
+    std::fflush(stdout);
+    return nullptr;
+}
+
+static VMValue terminalClear(int argCount, VMValue *args)
+{
+    (void)argCount;
+    (void)args;
+    std::fputs("\033[2J\033[H", stdout);
+    std::fflush(stdout);
+    return nullptr;
+}
+
+static VMValue terminalSetCursor(int argCount, VMValue *args)
+{
+    if (argCount == 2 && args[0].isNumber() && args[1].isNumber())
+    {
+        int x = static_cast<int>(args[0].asNumber());
+        int y = static_cast<int>(args[1].asNumber());
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "\033[%d;%dH", y, x);
+        std::fputs(buf, stdout);
+        std::fflush(stdout);
+    }
+    return nullptr;
+}
+
+static VMValue terminalGetCursor(int argCount, VMValue *args)
+{
+    (void)argCount;
+    (void)args;
+    auto list = new ObjList(std::vector<VMValue>{});
+    list->elements.push_back(1.0);
+    list->elements.push_back(1.0);
+    return list;
+}
+
+void registerAll(VM *vm)
+{
+    currentVM = vm;
+    auto cls = new ObjClass("Terminal");
+    cls->statics["enableRawMode"] = new ObjNative("enableRawMode", 0, terminalNoop);
+    cls->statics["disableRawMode"] = new ObjNative("disableRawMode", 0, terminalNoop);
+    cls->statics["readChar"] = new ObjNative("readChar", 0, terminalReadChar);
+    cls->statics["write"] = new ObjNative("write", 1, terminalWrite);
+    cls->statics["color"] = new ObjNative("color", 1, terminalColor);
+    cls->statics["reset"] = new ObjNative("reset", 0, terminalReset);
+    cls->statics["clear"] = new ObjNative("clear", 0, terminalClear);
+    cls->statics["setCursor"] = new ObjNative("setCursor", 2, terminalSetCursor);
+    cls->statics["getCursor"] = new ObjNative("getCursor", 0, terminalGetCursor);
+    vm->globals["Terminal"] = cls;
+}
+
+void registerSymbols(SymbolTable *scope)
+{
+    Symbol s;
+    s.name = "Terminal";
+    s.type = "class";
+    s.isConst = true;
+    scope->define(s);
+}
+
+} // namespace TerminalModule
+} // namespace StdLib
+
+#else // !TRYPILLIA_EMBEDDED
+
 #include <signal.h>
 
 #include <iostream>
@@ -222,3 +367,4 @@ void registerSymbols(SymbolTable *scope)
 }
 } // namespace TerminalModule
 } // namespace StdLib
+#endif // !TRYPILLIA_EMBEDDED

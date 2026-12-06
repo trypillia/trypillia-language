@@ -537,6 +537,27 @@ int main()
 
     runWebSocketTests();
 
+    // 8. Terminal (UART/stdio ANSI) test
+    {
+        trypillia_vm_t *termVm = trypillia_vm_create();
+        assert(termVm != nullptr);
+        std::vector<std::string> out;
+        trypillia_set_print_callback(termVm, testPrintCallback, &out);
+
+        const char *termScript = R"(
+            Terminal.enableRawMode();
+            Terminal.color("green");
+            Terminal.reset();
+            Terminal.setCursor(1, 1);
+            let pos = Terminal.getCursor();
+            Terminal.disableRawMode();
+            print("cursor", pos[0], pos[1]);
+        )";
+        assert(trypillia_eval(termVm, termScript, "term.try") == TRYPILLIA_OK);
+        assert(out.size() == 1 && out[0] == "cursor 1 1");
+        trypillia_vm_destroy(termVm);
+    }
+
     std::printf("embedded_api_test passed!\n");
     return 0;
 }

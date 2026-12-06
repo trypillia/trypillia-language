@@ -41,4 +41,5 @@ if (res.isOk) {
 }
 ```
 
-- File `import` / `load` and other desktop modules (`FS`, `WebSocket`, `OS`, `Terminal`, `Worker`, `Crypto`, `FFI`, `Test`, JIT, AOT) remain excluded in `TRYPILLIA_EMBEDDED` mode.
+- Enabled stdlib modules in ESP-IDF/embedded mode: `Core`, `Math`, `Json`, `String`, `Time` (`vTaskDelay`), `List`, `Map`, `Random` (`esp_random`), `Promise`, `Net` (`esp_http_client` + lwIP sockets), `Crypto` (`mbedtls_sha1` + Base64), `FS` (ESP-IDF VFS for SPIFFS/LittleFS/SD), `WebSocket` (lwIP RFC 6455), and `Terminal` (UART/stdio ANSI console).
+- File `import` / `load` and remaining desktop-only modules (`OS`, `Worker`, `FFI`, `Test`, `Regex` optional via `-DTRYPILLIA_EMBEDDED_REGEX=1`, JIT, AOT) remain excluded in `TRYPILLIA_EMBEDDED` mode.

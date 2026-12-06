@@ -31,6 +31,7 @@ idf_component_register(
         "../src/native/promise/Promise.cpp"
         "../src/native/random/Random.cpp"
         "../src/native/string/String.cpp"
+        "../src/native/terminal/Terminal.cpp"
         "../src/native/time/Time.cpp"
         "../src/embedded/EmbeddedAPI.cpp"
     INCLUDE_DIRS "../include"
