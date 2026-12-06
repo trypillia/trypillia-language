@@ -15,18 +15,38 @@ static inline uint32_t d(VReg reg)
 
 void Encoder::emitU32(uint32_t insn)
 {
-    buf_.push_back(static_cast<uint8_t>(insn & 0xffu));
-    buf_.push_back(static_cast<uint8_t>((insn >> 8) & 0xffu));
-    buf_.push_back(static_cast<uint8_t>((insn >> 16) & 0xffu));
-    buf_.push_back(static_cast<uint8_t>((insn >> 24) & 0xffu));
+    if (target_.bigEndian)
+    {
+        buf_.push_back(static_cast<uint8_t>((insn >> 24) & 0xffu));
+        buf_.push_back(static_cast<uint8_t>((insn >> 16) & 0xffu));
+        buf_.push_back(static_cast<uint8_t>((insn >> 8) & 0xffu));
+        buf_.push_back(static_cast<uint8_t>(insn & 0xffu));
+    }
+    else
+    {
+        buf_.push_back(static_cast<uint8_t>(insn & 0xffu));
+        buf_.push_back(static_cast<uint8_t>((insn >> 8) & 0xffu));
+        buf_.push_back(static_cast<uint8_t>((insn >> 16) & 0xffu));
+        buf_.push_back(static_cast<uint8_t>((insn >> 24) & 0xffu));
+    }
 }
 
 void Encoder::patchU32(size_t offset, uint32_t insn)
 {
-    buf_[offset + 0] = static_cast<uint8_t>(insn & 0xffu);
-    buf_[offset + 1] = static_cast<uint8_t>((insn >> 8) & 0xffu);
-    buf_[offset + 2] = static_cast<uint8_t>((insn >> 16) & 0xffu);
-    buf_[offset + 3] = static_cast<uint8_t>((insn >> 24) & 0xffu);
+    if (target_.bigEndian)
+    {
+        buf_[offset + 0] = static_cast<uint8_t>((insn >> 24) & 0xffu);
+        buf_[offset + 1] = static_cast<uint8_t>((insn >> 16) & 0xffu);
+        buf_[offset + 2] = static_cast<uint8_t>((insn >> 8) & 0xffu);
+        buf_[offset + 3] = static_cast<uint8_t>(insn & 0xffu);
+    }
+    else
+    {
+        buf_[offset + 0] = static_cast<uint8_t>(insn & 0xffu);
+        buf_[offset + 1] = static_cast<uint8_t>((insn >> 8) & 0xffu);
+        buf_[offset + 2] = static_cast<uint8_t>((insn >> 16) & 0xffu);
+        buf_[offset + 3] = static_cast<uint8_t>((insn >> 24) & 0xffu);
+    }
 }
 
 void Encoder::push(uint16_t regMask)
@@ -65,10 +85,26 @@ void Encoder::movt(Reg32 rd, uint16_t imm16, Cond cond)
 
 void Encoder::movRI32(Reg32 rd, uint32_t imm)
 {
-    movw(rd, static_cast<uint16_t>(imm & 0xFFFFu));
-    uint16_t hi = static_cast<uint16_t>((imm >> 16) & 0xFFFFu);
-    if (hi != 0)
-        movt(rd, hi);
+    if (imm <= 255u)
+    {
+        emitU32(0xE3A00000u | (r(rd) << 12) | imm); // MOV rd, #imm8
+    }
+    else if ((~imm) <= 255u)
+    {
+        emitU32(0xE3E00000u | (r(rd) << 12) | (~imm)); // MVN rd, #~imm8
+    }
+    else if (target_.hasMovwMovt)
+    {
+        movw(rd, static_cast<uint16_t>(imm & 0xFFFFu));
+        uint16_t hi = static_cast<uint16_t>((imm >> 16) & 0xFFFFu);
+        if (hi != 0)
+            movt(rd, hi);
+    }
+    else
+    {
+        pool_.push_back({currentOffset(), rd, false, imm, "", 0});
+        emitU32(0xE59F0000u | (r(rd) << 12)); // LDR rd, [pc, #disp]
+    }
 }
 
 void Encoder::movRR(Reg32 rd, Reg32 rm)
@@ -78,8 +114,9 @@ void Encoder::movRR(Reg32 rd, Reg32 rm)
 
 void Encoder::cset(Reg32 rd, Cond cond)
 {
-    movw(rd, 0);
-    movw(rd, 1, cond);
+    // ARMv4+ MOV rd, #0 ; MOV<cond> rd, #1 (no MOVW required, works on ARMv5/v6/v7).
+    emitU32(0xE3A00000u | (r(rd) << 12));
+    emitU32((static_cast<uint32_t>(cond) << 28) | 0x03A00001u | (r(rd) << 12));
 }
 
 void Encoder::addRR(Reg32 rd, Reg32 rn, Reg32 rm)
@@ -166,6 +203,11 @@ void Encoder::lsrRI(Reg32 rd, Reg32 rm, uint8_t shift)
 void Encoder::cmpRR(Reg32 rn, Reg32 rm)
 {
     emitU32(0xE1500000u | (r(rn) << 16) | r(rm));
+}
+
+void Encoder::cmpRI8(Reg32 rn, uint8_t imm8)
+{
+    emitU32(0xE3500000u | (r(rn) << 16) | static_cast<uint32_t>(imm8));
 }
 
 void Encoder::ldr32(Reg32 rt, Reg32 rn, int32_t off)
@@ -281,13 +323,69 @@ void Encoder::vmovDFromGP(VReg dm, Reg32 rtLo, Reg32 rtHi)
 
 void Encoder::loadSymbolAddr(Reg32 rd, const std::string &sym)
 {
-    // PC at add rd, rd, pc is (this_movw_off + 16), so MOVW gets (sym - (. + 16))
-    // and MOVT gets (sym - (. + 12)), encoding initial addends -16 (0xFFF0) and -12 (0xFFF4).
-    relocs_.push_back({currentOffset(), sym, 0, RelocKind::R_ARM_MOVW_PREL_NC});
-    movw(rd, 0xFFF0u);
-    relocs_.push_back({currentOffset(), sym, 0, RelocKind::R_ARM_MOVT_PREL});
-    movt(rd, 0xFFF4u);
-    addRR(rd, rd, Reg32::PC);
+    if (target_.hasMovwMovt)
+    {
+        // PC at add rd, rd, pc is (this_movw_off + 16), so MOVW gets (sym - (. + 16))
+        // and MOVT gets (sym - (. + 12)), encoding initial addends -16 (0xFFF0) and -12 (0xFFF4).
+        relocs_.push_back({currentOffset(), sym, 0, RelocKind::R_ARM_MOVW_PREL_NC});
+        movw(rd, 0xFFF0u);
+        relocs_.push_back({currentOffset(), sym, 0, RelocKind::R_ARM_MOVT_PREL});
+        movt(rd, 0xFFF4u);
+        addRR(rd, rd, Reg32::PC);
+    }
+    else
+    {
+        // ARMv5TE/ARMv6 PIE-safe literal pool:
+        //   LDR rd, [pc, #disp]
+        //   ADD rd, rd, pc
+        // where pool word holds R_ARM_REL32 (sym + poolPos - (addOffset + 8)).
+        size_t ldrOff = currentOffset();
+        emitU32(0xE59F0000u | (r(rd) << 12));
+        size_t addOff = currentOffset();
+        addRR(rd, rd, Reg32::PC);
+        pool_.push_back({ldrOff, rd, true, 0, sym, addOff});
+    }
+}
+
+void Encoder::flushPool(bool emitSkipBranch)
+{
+    if (pool_.empty())
+        return;
+
+    size_t skipPos = currentOffset();
+    if (emitSkipBranch)
+        emitU32(0xEA000000u); // B <after_pool>
+
+    for (const auto &e : pool_)
+    {
+        size_t poolPos = currentOffset();
+        uint32_t disp = static_cast<uint32_t>(poolPos - (e.ldrOffset + 8));
+        patchU32(e.ldrOffset, 0xE59F0000u | (r(e.rd) << 12) | (disp & 0xFFFu));
+        if (e.isSymbol)
+        {
+            int32_t relAddend = static_cast<int32_t>(poolPos) - static_cast<int32_t>(e.addOffset + 8);
+            relocs_.push_back({poolPos, e.sym, 0, RelocKind::R_ARM_REL32});
+            emitU32(static_cast<uint32_t>(relAddend));
+        }
+        else
+        {
+            emitU32(e.immVal);
+        }
+    }
+    pool_.clear();
+
+    if (emitSkipBranch)
+    {
+        int32_t diff = static_cast<int32_t>(currentOffset()) - static_cast<int32_t>(skipPos + 8);
+        uint32_t imm24 = static_cast<uint32_t>(diff >> 2) & 0x00FFFFFFu;
+        patchU32(skipPos, 0xEA000000u | imm24);
+    }
+}
+
+void Encoder::flushPoolIfNeeded()
+{
+    if (!pool_.empty() && (currentOffset() - pool_.front().ldrOffset) > 1536u)
+        flushPool(true);
 }
 
 void Encoder::blSymbol(const std::string &sym)

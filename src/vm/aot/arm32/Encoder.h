@@ -12,10 +12,10 @@ namespace trypillia::aot::arm32
 {
 
 // =============================================================
-// ARM32 (ARMv7-A, VFPv3-D16, AAPCS hard-float) instruction encoder.
+// ARM32 (ARMv5TE / ARMv6 / ARMv7-A, LE/BE) instruction encoder.
 //
-// Fixed 32-bit little-endian ARM instructions covering the exact
-// subset needed by the Trypillia AOT IR backend.
+// Fixed 32-bit ARM instructions covering the exact subset needed by
+// the Trypillia AOT IR backend across hard-float, softfp, and soft-float.
 // =============================================================
 
 enum class Reg32 : uint8_t
@@ -79,6 +79,19 @@ class Encoder
         Cond cond;
     };
 
+    struct PoolEntry
+    {
+        size_t ldrOffset; // offset of LDR rd, [pc, #disp]
+        Reg32 rd;
+        bool isSymbol;
+        uint32_t immVal;
+        std::string sym;
+        size_t addOffset; // offset of ADD rd, rd, pc (for symbol PC-rel)
+    };
+
+    explicit Encoder(Arm32Target target = kDefaultArm32Target) : target_(target) {}
+
+    const Arm32Target &target() const { return target_; }
     const std::vector<uint8_t> &code() const { return buf_; }
     const std::vector<Reloc> &relocs() const { return relocs_; }
     const std::vector<std::vector<PendingJump>> &pendingJumps() const { return pending_; }
@@ -112,6 +125,7 @@ class Encoder
     void asrRR(Reg32 rd, Reg32 rn, Reg32 rm);
     void lsrRI(Reg32 rd, Reg32 rm, uint8_t shift);
     void cmpRR(Reg32 rn, Reg32 rm);
+    void cmpRI8(Reg32 rn, uint8_t imm8);
 
     // --- GP & VFP memory ---
     void ldr32(Reg32 rt, Reg32 rn, int32_t off = 0);
@@ -119,7 +133,7 @@ class Encoder
     void ldrD(VReg dd, Reg32 rn, int32_t off = 0);
     void strD(VReg dd, Reg32 rn, int32_t off = 0);
 
-    // --- VFPv3-D16 double-precision arithmetic & conversions ---
+    // --- VFP double-precision arithmetic & conversions ---
     void faddD(VReg dd, VReg dn, VReg dm);
     void fsubD(VReg dd, VReg dn, VReg dm);
     void fmulD(VReg dd, VReg dn, VReg dm);
@@ -133,17 +147,21 @@ class Encoder
     void vcvtF64FromS32(VReg dd, VReg srcSingleAlias);
     void vmovDFromGP(VReg dm, Reg32 rtLo, Reg32 rtHi);
 
-    // --- Relocatable symbol address / call & label branches ---
+    // --- Literal pools & Relocatable symbol address / call / branch ---
     void loadSymbolAddr(Reg32 rd, const std::string &sym);
+    void flushPool(bool emitSkipBranch);
+    void flushPoolIfNeeded();
     void blSymbol(const std::string &sym);
     void bLabel(int label);
     void bCondLabel(Cond cond, int label);
     void patchLabels(const std::vector<size_t> &labelOffsets);
 
   private:
+    Arm32Target target_;
     std::vector<uint8_t> buf_;
     std::vector<Reloc> relocs_;
     std::vector<std::vector<PendingJump>> pending_;
+    std::vector<PoolEntry> pool_;
 
     void emitU32(uint32_t insn);
     void patchU32(size_t offset, uint32_t insn);
