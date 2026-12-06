@@ -167,18 +167,20 @@ trypillia_link_whole_aot(trypillia-test)
 # interpreter and through `build --aot`; stdout and exit code must match.
 # AOT output is x86-64 ELF, so these only run on x86-64 Linux.
 enable_testing()
-if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64|ARM64")
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64|ARM64|arm|armv7l|armv7")
     add_test(NAME trypillia_unit COMMAND trypillia-test tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    add_test(NAME trypillia_jit_returned_closure
-        COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jit_closure.try)
-    set_tests_properties(trypillia_jit_returned_closure PROPERTIES
-        ENVIRONMENT "TRYPILLIA_TRACE_JIT=1"
-        PASS_REGULAR_EXPRESSION "JIT compiled makeAdder at call"
-        FAIL_REGULAR_EXPRESSION "closure mismatch;JIT ABORTED;Error:;Panic:")
-    add_test(NAME trypillia_aot_differential
-        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/run_aot_tests.sh
-                $<TARGET_FILE:trypillia> $<TARGET_FILE:trypillia_rt>)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64|ARM64")
+        add_test(NAME trypillia_jit_returned_closure
+            COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jit_closure.try)
+        set_tests_properties(trypillia_jit_returned_closure PROPERTIES
+            ENVIRONMENT "TRYPILLIA_TRACE_JIT=1"
+            PASS_REGULAR_EXPRESSION "JIT compiled makeAdder at call"
+            FAIL_REGULAR_EXPRESSION "closure mismatch;JIT ABORTED;Error:;Panic:")
+        add_test(NAME trypillia_aot_differential
+            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/run_aot_tests.sh
+                    $<TARGET_FILE:trypillia> $<TARGET_FILE:trypillia_rt>)
+    endif()
 endif()
 
 # Explicitly link atomic for 32-bit ARM (like Android/Termux armv7)
