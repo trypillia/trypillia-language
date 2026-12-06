@@ -3,6 +3,7 @@
 #include "list/List.h"
 #include "map/Map.h"
 #include "math/Math.h"
+#include "net/Net.h"
 #include "promise/Promise.h"
 #include "random/Random.h"
 #include "string/String.h"
@@ -14,7 +15,6 @@
 #include "crypto/Crypto.h"
 #include "ffi/FFI.h"
 #include "fs/FS.h"
-#include "net/Net.h"
 #include "net/WebSocket.h"
 #include "os/OS.h"
 #include "terminal/Terminal.h"
@@ -28,6 +28,7 @@ void registerAll(VM *vm)
 {
     Core::registerAll(vm);
     Math::registerAll(vm);
+    Net::registerAll(vm);
     Json::registerAll(vm);
     StringModule::registerAll(vm);
     TimeModule::registerAll(vm);
@@ -40,7 +41,6 @@ void registerAll(VM *vm)
 #endif
 #ifndef TRYPILLIA_EMBEDDED
     FS::registerAll(vm);
-    Net::registerAll(vm);
     OSModule::registerAll(vm);
     TerminalModule::registerAll(vm);
     WorkerModule::registerAll(vm);
@@ -55,6 +55,7 @@ void registerSymbols(SymbolTable *scope)
 {
     Core::registerSymbols(scope);
     Math::registerSymbols(scope);
+    Net::registerSymbols(scope);
     Json::registerSymbols(scope);
     StringModule::registerSymbols(scope);
     TimeModule::registerSymbols(scope);
@@ -67,7 +68,6 @@ void registerSymbols(SymbolTable *scope)
 #endif
 #ifndef TRYPILLIA_EMBEDDED
     FS::registerSymbols(scope);
-    Net::registerSymbols(scope);
     OSModule::registerSymbols(scope);
     TerminalModule::registerSymbols(scope);
     WorkerModule::registerSymbols(scope);

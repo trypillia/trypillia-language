@@ -12,6 +12,7 @@
 #include "../src/frontend/parser/Parser.h"
 #include "../src/frontend/semantic/SemanticAnalyzer.h"
 #include "../src/native/core/Core.h"
+#include "../src/native/net/Net.h"
 #include "../src/utils/ErrorHandling.h"
 #include "../src/vm/compiler/BytecodeCompiler.h"
 #include "../src/vm/core/VM.h"
@@ -171,6 +172,7 @@ void trypillia_vm_destroy(trypillia_vm_t *vm)
     if (!vm)
         return;
     StdLib::Core::setPrintCallback(nullptr, nullptr);
+    StdLib::Net::setTransport(nullptr);
     delete vm;
 }
 
@@ -178,6 +180,12 @@ void trypillia_set_print_callback(trypillia_vm_t *vm, trypillia_print_fn cb, voi
 {
     (void)vm;
     StdLib::Core::setPrintCallback(cb, user_data);
+}
+
+void trypillia_set_net_transport(trypillia_vm_t *vm, const trypillia_net_transport_t *transport)
+{
+    (void)vm;
+    StdLib::Net::setTransport(transport);
 }
 
 trypillia_status_t trypillia_register_native(trypillia_vm_t *vm, const char *name, int arity, trypillia_native_fn fn,

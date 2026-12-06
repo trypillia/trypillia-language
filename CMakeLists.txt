@@ -32,6 +32,7 @@ if(TRYPILLIA_EMBEDDED)
         src/native/list/List.cpp
         src/native/map/Map.cpp
         src/native/math/Math.cpp
+        src/native/net/Net.cpp
         src/native/promise/Promise.cpp
         src/native/random/Random.cpp
         src/native/string/String.cpp
@@ -45,8 +46,9 @@ if(TRYPILLIA_EMBEDDED)
 
     if(NOT CMAKE_CROSSCOMPILING)
         enable_testing()
+        find_package(Threads REQUIRED)
         add_executable(trypillia-embedded-test tests/embedded_api_test.cpp)
-        target_link_libraries(trypillia-embedded-test PRIVATE trypillia_embedded)
+        target_link_libraries(trypillia-embedded-test PRIVATE trypillia_embedded Threads::Threads)
         add_test(NAME trypillia_embedded_api COMMAND trypillia-embedded-test)
     endif()
     return()

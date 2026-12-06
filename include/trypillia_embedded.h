@@ -74,10 +74,27 @@ typedef void (*trypillia_print_fn)(const char *text, void *user_data);
 typedef trypillia_val_t (*trypillia_native_fn)(trypillia_vm_t *vm, int argc, const trypillia_val_t *argv,
                                              void *user_data);
 
+typedef int (*trypillia_http_request_fn)(const char *method, const char *url, const char *body, char *out_buf,
+                                         size_t out_cap, size_t *out_len, char *err_buf, size_t err_cap,
+                                         void *user_data);
+
+typedef struct trypillia_net_transport
+{
+    trypillia_http_request_fn http_request;
+    void *(*tcp_connect)(const char *host, int port, char *err_buf, size_t err_cap, void *user_data);
+    void *(*tcp_listen)(int port, char *err_buf, size_t err_cap, void *user_data);
+    void *(*tcp_accept)(void *handle, void *user_data);
+    int (*tcp_send)(void *handle, const char *data, size_t len, void *user_data);
+    int (*tcp_recv)(void *handle, char *buf, size_t cap, void *user_data);
+    void (*tcp_close)(void *handle, void *user_data);
+    void *user_data;
+} trypillia_net_transport_t;
+
 trypillia_vm_t *trypillia_vm_create(void);
 void trypillia_vm_destroy(trypillia_vm_t *vm);
 
 void trypillia_set_print_callback(trypillia_vm_t *vm, trypillia_print_fn cb, void *user_data);
+void trypillia_set_net_transport(trypillia_vm_t *vm, const trypillia_net_transport_t *transport);
 trypillia_status_t trypillia_register_native(trypillia_vm_t *vm, const char *name, int arity, trypillia_native_fn fn,
                                              void *user_data);
 

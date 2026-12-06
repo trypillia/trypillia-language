@@ -1,9 +1,14 @@
 #include "trypillia_embedded.h"
 
+#include <arpa/inet.h>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <netinet/in.h>
 #include <string>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 struct GpioSimState
@@ -58,6 +63,235 @@ static trypillia_val_t nativeEchoGreeting(trypillia_vm_t *vm, int argc, const tr
         return trypillia_val_string("");
     buf = std::string("hi:") + argv[0].as.string;
     return trypillia_val_string(buf.c_str());
+}
+
+struct MockHttpCapture
+{
+    std::string lastMethod;
+    std::string lastUrl;
+    std::string lastBody;
+};
+
+static int mockHttpRequest(const char *method, const char *url, const char *body, char *outBuf, size_t outCap,
+                           size_t *outLen, char *errBuf, size_t errCap, void *userData)
+{
+    (void)errBuf;
+    (void)errCap;
+    auto *cap = static_cast<MockHttpCapture *>(userData);
+    cap->lastMethod = method ? method : "";
+    cap->lastUrl = url ? url : "";
+    cap->lastBody = body ? body : "";
+
+    std::string resp = "mock:" + cap->lastMethod + ":" + cap->lastUrl + ":" + cap->lastBody;
+    size_t copyLen = resp.size() < outCap ? resp.size() : outCap;
+    std::memcpy(outBuf, resp.data(), copyLen);
+    *outLen = copyLen;
+    return 0;
+}
+
+static int bindLoopbackEphemeral(uint16_t *outPort)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(fd >= 0);
+    int opt = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+
+    socklen_t len = sizeof(addr);
+    assert(getsockname(fd, reinterpret_cast<struct sockaddr *>(&addr), &len) == 0);
+    *outPort = ntohs(addr.sin_port);
+    return fd;
+}
+
+struct ServerAcceptTrigger
+{
+    std::thread clientThread;
+    std::string clientReceived;
+};
+
+static trypillia_val_t nativeTriggerClient(trypillia_vm_t *vm, int argc, const trypillia_val_t *argv, void *userData)
+{
+    (void)vm;
+    assert(argc == 1 && argv[0].type == TRYPILLIA_VAL_NUMBER);
+    int port = static_cast<int>(argv[0].as.number);
+    auto *state = static_cast<ServerAcceptTrigger *>(userData);
+
+    state->clientThread = std::thread([port, state]() {
+        int cfd = socket(AF_INET, SOCK_STREAM, 0);
+        assert(cfd >= 0);
+        struct sockaddr_in addr = {};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(static_cast<uint16_t>(port));
+        assert(connect(cfd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+
+        const char *msg = "hello-esp32";
+        assert(send(cfd, msg, std::strlen(msg), 0) == static_cast<ssize_t>(std::strlen(msg)));
+
+        char buf[128] = {0};
+        ssize_t n = recv(cfd, buf, sizeof(buf) - 1, 0);
+        if (n > 0)
+            state->clientReceived.assign(buf, static_cast<size_t>(n));
+        close(cfd);
+    });
+    return trypillia_val_bool(1);
+}
+
+static void runNetTests()
+{
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+
+    std::vector<std::string> printed;
+    trypillia_set_print_callback(vm, testPrintCallback, &printed);
+
+    // A. Pluggable custom transport hook (simulating HTTPS / custom MCU stack)
+    MockHttpCapture mockCap;
+    trypillia_net_transport_t custom = {};
+    custom.http_request = mockHttpRequest;
+    custom.user_data = &mockCap;
+    trypillia_set_net_transport(vm, &custom);
+
+    const char *customScript = R"(
+        let g = Http.get("https://esp32.local/status");
+        let payload = Json.stringify({"led": 1});
+        let p = Http.post("https://esp32.local/cmd", payload);
+        print("mock_get", g.isOk, g.unwrap());
+        print("mock_post", p.isOk, p.unwrap());
+    )";
+    assert(trypillia_eval(vm, customScript, "net_custom.try") == TRYPILLIA_OK);
+    assert(printed.size() == 2);
+    assert(printed[0] == "mock_get true mock:GET:https://esp32.local/status:");
+    assert(printed[1].rfind("mock_post true mock:POST:https://esp32.local/cmd:", 0) == 0);
+    assert(mockCap.lastBody.find("led") != std::string::npos);
+
+    // Clear custom transport to restore POSIX sockets
+    trypillia_set_net_transport(vm, nullptr);
+    printed.clear();
+
+    // B. POSIX loopback Socket.connect / send / recv / double close
+    uint16_t echoPort = 0;
+    int echoSrv = bindLoopbackEphemeral(&echoPort);
+    assert(listen(echoSrv, 1) == 0);
+    std::thread echoThread([echoSrv]() {
+        int cfd = accept(echoSrv, nullptr, nullptr);
+        assert(cfd >= 0);
+        char buf[64] = {0};
+        ssize_t n = recv(cfd, buf, sizeof(buf) - 1, 0);
+        assert(n == 4 && std::string(buf, 4) == "ping");
+        assert(send(cfd, "pong", 4, 0) == 4);
+        close(cfd);
+        close(echoSrv);
+    });
+
+    std::string connectScript =
+        "let res = Socket.connect(\"127.0.0.1\", " + std::to_string(echoPort) + ");\n"
+        "let s = res.unwrap();\n"
+        "let sr = s.send(\"ping\");\n"
+        "let rr = s.recv(64);\n"
+        "print(\"sock_client\", res.isOk, sr.unwrap(), rr.unwrap(), s.close().unwrap(), s.close().unwrap());\n";
+    assert(trypillia_eval(vm, connectScript.c_str(), "net_sock_connect.try") == TRYPILLIA_OK);
+    echoThread.join();
+    assert(printed.size() == 1 && printed[0] == "sock_client true true pong true true");
+    printed.clear();
+
+    // C. POSIX loopback Socket.listen / accept
+    uint16_t srvPort = 0;
+    int probeFd = bindLoopbackEphemeral(&srvPort);
+    close(probeFd);
+
+    ServerAcceptTrigger trigger;
+    assert(trypillia_register_native(vm, "trigger_client", 1, nativeTriggerClient, &trigger) == TRYPILLIA_OK);
+    std::string listenScript =
+        "let srvRes = Socket.listen(" + std::to_string(srvPort) + ");\n"
+        "let srv = srvRes.unwrap();\n"
+        "trigger_client(" + std::to_string(srvPort) + ");\n"
+        "let cli = srv.accept();\n"
+        "let req = cli.recv(64).unwrap();\n"
+        "cli.send(\"ack:\" + req);\n"
+        "cli.close();\n"
+        "srv.close();\n"
+        "print(\"sock_srv\", req);\n";
+    assert(trypillia_eval(vm, listenScript.c_str(), "net_sock_listen.try") == TRYPILLIA_OK);
+    trigger.clientThread.join();
+    assert(printed.size() == 1 && printed[0] == "sock_srv hello-esp32");
+    assert(trigger.clientReceived == "ack:hello-esp32");
+    printed.clear();
+
+    // D. POSIX loopback Http.get & Http.post
+    uint16_t httpPort = 0;
+    int httpSrv = bindLoopbackEphemeral(&httpPort);
+    assert(listen(httpSrv, 4) == 0);
+    std::thread httpThread([httpSrv]() {
+        for (int i = 0; i < 2; ++i)
+        {
+            int cfd = accept(httpSrv, nullptr, nullptr);
+            assert(cfd >= 0);
+            std::string req;
+            char buf[512];
+            while (req.find("\r\n\r\n") == std::string::npos)
+            {
+                ssize_t n = recv(cfd, buf, sizeof(buf), 0);
+                if (n <= 0)
+                    break;
+                req.append(buf, static_cast<size_t>(n));
+            }
+
+            size_t hdrEnd = req.find("\r\n\r\n");
+            std::string bodyOut;
+            if (req.rfind("GET /ping ", 0) == 0)
+            {
+                bodyOut = "GET:/ping:ok";
+            }
+            else if (req.rfind("POST /echo ", 0) == 0)
+            {
+                std::string headers = req.substr(0, hdrEnd);
+                size_t clPos = headers.find("Content-Length: ");
+                size_t contentLen = 0;
+                if (clPos != std::string::npos)
+                    contentLen = static_cast<size_t>(std::atoi(headers.c_str() + clPos + 16));
+                std::string reqBody = req.substr(hdrEnd + 4);
+                while (reqBody.size() < contentLen)
+                {
+                    ssize_t n = recv(cfd, buf, sizeof(buf), 0);
+                    if (n <= 0)
+                        break;
+                    reqBody.append(buf, static_cast<size_t>(n));
+                }
+                bodyOut = "POST:/echo:" + reqBody;
+            }
+            else
+            {
+                bodyOut = "unexpected";
+            }
+
+            std::string resp = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(bodyOut.size()) +
+                               "\r\nConnection: close\r\n\r\n" + bodyOut;
+            assert(send(cfd, resp.data(), resp.size(), 0) == static_cast<ssize_t>(resp.size()));
+            close(cfd);
+        }
+        close(httpSrv);
+    });
+
+    std::string httpScript =
+        "let hg = Http.get(\"http://127.0.0.1:" + std::to_string(httpPort) + "/ping\");\n"
+        "let body = Json.stringify({\"board\": \"esp32\"});\n"
+        "let hp = Http.post(\"http://127.0.0.1:" + std::to_string(httpPort) + "/echo\", body);\n"
+        "print(\"http_get\", hg.isOk, hg.unwrap());\n"
+        "print(\"http_post\", hp.isOk, hp.unwrap());\n";
+    assert(trypillia_eval(vm, httpScript.c_str(), "net_http.try") == TRYPILLIA_OK);
+    httpThread.join();
+    assert(printed.size() == 2);
+    assert(printed[0] == "http_get true GET:/ping:ok");
+    assert(printed[1].rfind("http_post true POST:/echo:", 0) == 0);
+    assert(printed[1].find("esp32") != std::string::npos);
+
+    trypillia_vm_destroy(vm);
 }
 
 int main()
@@ -174,6 +408,8 @@ int main()
     trypillia_gc_collect(vm);
     assert(trypillia_bytes_allocated(vm) == 0);
     trypillia_vm_destroy(vm);
+
+    runNetTests();
 
     std::printf("embedded_api_test passed!\n");
     return 0;
