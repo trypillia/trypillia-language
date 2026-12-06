@@ -30,6 +30,7 @@ idf_component_register(
         "../src/native/net/WebSocket.cpp"
         "../src/native/promise/Promise.cpp"
         "../src/native/random/Random.cpp"
+        "../src/native/regex/Regex.cpp"
         "../src/native/string/String.cpp"
         "../src/native/terminal/Terminal.cpp"
         "../src/native/time/Time.cpp"

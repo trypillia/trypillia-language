@@ -1,0 +1,68 @@
+describe("regex", fn() {
+    it("basic test patterns", fn() {
+        assertEq(Regex.test("hello", "say hello world"), true);
+        assertEq(Regex.test("xyz", "say hello world"), false);
+        assertEq(Regex.test("^abc$", "abc"), true);
+        assertEq(Regex.test("^abc$", "xabc"), false);
+        assertEq(Regex.test("a.c", "abc"), true);
+        assertEq(Regex.test("a.c", "a\nc"), false);
+    });
+
+    it("character classes and shorthand escapes", fn() {
+        assertEq(Regex.test("\\d+", "port 8080"), true);
+        assertEq(Regex.test("\\d+", "no digits"), false);
+        assertEq(Regex.test("[a-z0-9_]+", "esp32_wroom"), true);
+        assertEq(Regex.test("[^0-9]+", "12345"), false);
+        assertEq(Regex.test("\\bcat\\b", "the cat sat"), true);
+        assertEq(Regex.test("\\bcat\\b", "catalog"), false);
+    });
+
+    it("alternation and quantifiers", fn() {
+        assertEq(Regex.test("foo|bar|baz", "use bar now"), true);
+        assertEq(Regex.test("ab?c", "ac"), true);
+        assertEq(Regex.test("ab\\{2,4}c", "abbbc"), true);
+        assertEq(Regex.test("ab\\{2,4}c", "abc"), false);
+        assertEq(Regex.test("ab\\{3}c", "abbbc"), true);
+        assertEq(Regex.test("ab\\{3}c", "abbc"), false);
+    });
+
+    it("match captures, non-capturing, and lazy quantifiers", fn() {
+        let m = Regex.match("(\\d+)-(\\w+)", "id=42-esp32 ok");
+        assertEq(m.length(), 3);
+        assertEq(m[0], "42-esp32");
+        assertEq(m[1], "42");
+        assertEq(m[2], "esp32");
+
+        let nc = Regex.match("(?:foo)(\\d+)", "foo99");
+        assertEq(nc.length(), 2);
+        assertEq(nc[0], "foo99");
+        assertEq(nc[1], "99");
+
+        let greedy = Regex.match("a.*b", "axbyb");
+        assertEq(greedy[0], "axbyb");
+
+        let lazy = Regex.match("a.*?b", "axbyb");
+        assertEq(lazy[0], "axb");
+
+        let opt = Regex.match("a(x)?b", "ab");
+        assertEq(opt.length(), 2);
+        assertEq(opt[0], "ab");
+        assertEq(opt[1], "");
+
+        assertEq(Regex.match("\\d+", "none"), nil);
+    });
+
+    it("replace with capture groups and empty matches", fn() {
+        assertEq(Regex.replace("\\d+", "a1b22c3", "#"), "a#b#c#");
+        assertEq(Regex.replace("(\\w+)=(\\d+)", "x=10 y=20", "$2:$1"), "10:x 20:y");
+        assertEq(Regex.replace("a", "aba", "$$[$&]"), "$[a]b$[a]");
+        assertEq(Regex.replace("^", "abc", ">"), ">abc");
+    });
+
+    it("invalid syntax and ReDoS linear-time safety", fn() {
+        assertEq(Regex.test("[unclosed", "abc"), nil);
+        assertEq(Regex.test("(*bad)", "abc"), nil);
+        assertEq(Regex.test("[z-a]", "a"), nil);
+        assertEq(Regex.test("(a+)+b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"), false);
+    });
+});

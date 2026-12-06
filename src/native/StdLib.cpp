@@ -9,12 +9,10 @@
 #include "net/WebSocket.h"
 #include "promise/Promise.h"
 #include "random/Random.h"
+#include "regex/Regex.h"
 #include "string/String.h"
 #include "terminal/Terminal.h"
 #include "time/Time.h"
-#if !defined(TRYPILLIA_EMBEDDED) || defined(TRYPILLIA_EMBEDDED_REGEX)
-#include "regex/Regex.h"
-#endif
 #ifndef TRYPILLIA_EMBEDDED
 #include "ffi/FFI.h"
 #include "os/OS.h"
@@ -38,11 +36,9 @@ void registerAll(VM *vm)
     TimeModule::registerAll(vm);
     ListModule::registerAll(vm);
     RandomModule::registerAll(vm);
+    RegexModule::registerAll(vm);
     MapModule::registerAll(vm);
     PromiseModule::registerAll(vm);
-#if !defined(TRYPILLIA_EMBEDDED) || defined(TRYPILLIA_EMBEDDED_REGEX)
-    RegexModule::registerAll(vm);
-#endif
 #ifndef TRYPILLIA_EMBEDDED
     OSModule::registerAll(vm);
     WorkerModule::registerAll(vm);
@@ -65,11 +61,9 @@ void registerSymbols(SymbolTable *scope)
     TimeModule::registerSymbols(scope);
     ListModule::registerSymbols(scope);
     RandomModule::registerSymbols(scope);
+    RegexModule::registerSymbols(scope);
     MapModule::registerSymbols(scope);
     PromiseModule::registerSymbols(scope);
-#if !defined(TRYPILLIA_EMBEDDED) || defined(TRYPILLIA_EMBEDDED_REGEX)
-    RegexModule::registerSymbols(scope);
-#endif
 #ifndef TRYPILLIA_EMBEDDED
     OSModule::registerSymbols(scope);
     WorkerModule::registerSymbols(scope);

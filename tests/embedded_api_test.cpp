@@ -558,6 +558,29 @@ int main()
         trypillia_vm_destroy(termVm);
     }
 
+    // 9. Cross-platform PikeVM Regex tests
+    {
+        trypillia_vm_t *reVm = trypillia_vm_create();
+        assert(reVm != nullptr);
+        std::vector<std::string> out;
+        trypillia_set_print_callback(reVm, testPrintCallback, &out);
+
+        const char *reScript = R"TRY(
+            let m = Regex.match("(\\d+)-(\\w+)", "pin=12-gpio ok");
+            let lazy = Regex.match("a.*?b", "axbyb");
+            let rep = Regex.replace("(\\w+)=(\\d+)", "a=1 b=2", "$2:$1");
+            let bad = Regex.test("[unclosed", "abc");
+            let redos = Regex.test("(a+)+b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac");
+            print("re_match", m.length(), m[0], m[1], m[2]);
+            print("re_misc", lazy[0], rep, bad, redos);
+        )TRY";
+        assert(trypillia_eval(reVm, reScript, "regex.try") == TRYPILLIA_OK);
+        assert(out.size() == 2);
+        assert(out[0] == "re_match 3 12-gpio 12 gpio");
+        assert(out[1] == "re_misc axb 1:a 2:b nil false");
+        trypillia_vm_destroy(reVm);
+    }
+
     std::printf("embedded_api_test passed!\n");
     return 0;
 }
