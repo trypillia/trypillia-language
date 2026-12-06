@@ -1,0 +1,37 @@
+idf_component_register(
+    SRCS
+        "../src/frontend/ast/AST.cpp"
+        "../src/frontend/ast/ASTOptimizer.cpp"
+        "../src/frontend/lexer/Lexer.cpp"
+        "../src/frontend/module/ModuleLoader.cpp"
+        "../src/frontend/parser/ParserExpressions.cpp"
+        "../src/frontend/parser/ParserStatements.cpp"
+        "../src/frontend/semantic/SemanticAnalyzer.cpp"
+        "../src/frontend/symbol/SymbolTable.cpp"
+        "../src/utils/ErrorHandling.cpp"
+        "../src/vm/compiler/BytecodeCompiler.cpp"
+        "../src/vm/compiler/Value.cpp"
+        "../src/vm/core/VM.cpp"
+        "../src/vm/core/VMAsync.cpp"
+        "../src/vm/core/VMInvocation.cpp"
+        "../src/vm/memory/GC.cpp"
+        "../src/vm/memory/ObjectRuntime.cpp"
+        "../src/vm/serializer/Serializer.cpp"
+        "../src/vm/jit/JITCompiler.cpp"
+        "../src/native/StdLib.cpp"
+        "../src/native/core/Core.cpp"
+        "../src/native/json/Json.cpp"
+        "../src/native/list/List.cpp"
+        "../src/native/map/Map.cpp"
+        "../src/native/math/Math.cpp"
+        "../src/native/promise/Promise.cpp"
+        "../src/native/random/Random.cpp"
+        "../src/native/string/String.cpp"
+        "../src/native/time/Time.cpp"
+        "../src/embedded/EmbeddedAPI.cpp"
+    INCLUDE_DIRS "../include"
+    REQUIRES freertos esp_hw_support
+)
+
+target_compile_definitions(${COMPONENT_LIB} PUBLIC TRYPILLIA_EMBEDDED=1)
+target_compile_options(${COMPONENT_LIB} PRIVATE -std=gnu++20 -fexceptions -frtti)
