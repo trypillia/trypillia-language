@@ -12,6 +12,7 @@ namespace trypillia::aot::object
 // =============================================================
 
 // e_ident[EI_CLASS] / EI_DATA / EI_VERSION
+static constexpr uint8_t ELFCLASS32 = 1;
 static constexpr uint8_t ELFCLASS64 = 2;
 static constexpr uint8_t ELFDATA2LSB = 1;
 static constexpr uint8_t EV_CURRENT = 1;
@@ -20,9 +21,11 @@ static constexpr uint8_t ELFOSABI_NONE = 0;
 // e_type
 static constexpr uint16_t ET_REL = 1;
 
-// e_machine
+// e_machine / e_flags
+static constexpr uint16_t EM_ARM = 40;
 static constexpr uint16_t EM_X86_64 = 62;
 static constexpr uint16_t EM_AARCH64 = 183;
+static constexpr uint32_t EF_ARM_EABI_VER5 = 0x05000000u;
 
 // e_version
 static constexpr uint32_t EV = 1;
@@ -33,6 +36,8 @@ static constexpr uint32_t SHT_PROGBITS = 1;
 static constexpr uint32_t SHT_SYMTAB = 2;
 static constexpr uint32_t SHT_STRTAB = 3;
 static constexpr uint32_t SHT_RELA = 4;
+static constexpr uint32_t SHT_REL = 9;
+static constexpr uint32_t SHT_ARM_ATTRIBUTES = 0x70000003u;
 
 // SHF_*
 static constexpr uint64_t SHF_WRITE = 0x1;
@@ -228,6 +233,345 @@ static void writeRela(std::ofstream &out, const Elf64Rela &r)
     writeU64(out, static_cast<uint64_t>(r.r_addend));
 }
 
+struct Elf32Sym
+{
+    uint32_t st_name;
+    uint32_t st_value;
+    uint32_t st_size;
+    uint8_t st_info;
+    uint8_t st_other;
+    uint16_t st_shndx;
+};
+
+struct Elf32Rel
+{
+    uint32_t r_offset;
+    uint32_t r_info;
+};
+
+static uint32_t rInfo32(uint32_t symIdx, uint32_t type)
+{
+    return (symIdx << 8) | (type & 0xffu);
+}
+
+static void writeElf32Shdr(std::ofstream &out, uint32_t name, uint32_t type, uint32_t flags, uint32_t addr,
+                           uint32_t offset, uint32_t size, uint32_t link, uint32_t info, uint32_t addralign,
+                           uint32_t entsize)
+{
+    writeU32(out, name);
+    writeU32(out, type);
+    writeU32(out, flags);
+    writeU32(out, addr);
+    writeU32(out, offset);
+    writeU32(out, size);
+    writeU32(out, link);
+    writeU32(out, info);
+    writeU32(out, addralign);
+    writeU32(out, entsize);
+}
+
+static void writePad8(std::ofstream &out, size_t size)
+{
+    if (size % 8)
+    {
+        uint8_t pad[8] = {0};
+        out.write(reinterpret_cast<const char *>(pad), 8 - (size % 8));
+    }
+}
+
+static uint32_t alignUp8(uint32_t off)
+{
+    return (off + 7u) & ~7u;
+}
+
+static bool writeElf32Arm(const std::string &path, const std::vector<BackendResult> &funcs,
+                          const std::vector<Symbol> &extraUndefined, std::string &err)
+{
+    std::ofstream out(path, std::ios::binary);
+    if (!out.is_open())
+    {
+        err = "could not open output: " + path;
+        return false;
+    }
+
+    Strtab shstrtab;
+    Strtab strtab;
+    shstrtab.intern("");
+    uint32_t sh_text = shstrtab.intern(".text");
+    uint32_t sh_rel = shstrtab.intern(".rel.text");
+    uint32_t sh_rodata = shstrtab.intern(".rodata");
+    uint32_t sh_symtab = shstrtab.intern(".symtab");
+    uint32_t sh_strtab = shstrtab.intern(".strtab");
+    uint32_t sh_shstrtab = shstrtab.intern(".shstrtab");
+    uint32_t sh_gnustack = shstrtab.intern(".note.GNU-stack");
+    uint32_t sh_armattrs = shstrtab.intern(".ARM.attributes");
+
+    strtab.intern("");
+
+    std::vector<Elf32Sym> symbols;
+    std::unordered_map<std::string, uint32_t> symIdx;
+
+    // 0: UNDEF null symbol
+    symbols.push_back(Elf32Sym{0, 0, 0, stInfo(STB_LOCAL, STT_NOTYPE), 0, SHN_UNDEF});
+    symIdx[""] = 0;
+
+    // 1: STT_FILE
+    symbols.push_back(Elf32Sym{strtab.intern("trypillia_aot.c"), 0, 0, stInfo(STB_LOCAL, STT_FILE), 0, SHN_UNDEF});
+
+    // 2: .text STT_SECTION
+    uint32_t textSectionSymIdx = static_cast<uint32_t>(symbols.size());
+    symbols.push_back(Elf32Sym{strtab.intern(".text"), 0, 0, stInfo(STB_LOCAL, STT_SECTION), 0, 1});
+
+    // 3: .rodata STT_SECTION
+    uint32_t rodataSectionSymIdx = static_cast<uint32_t>(symbols.size());
+    symbols.push_back(Elf32Sym{strtab.intern(".rodata"), 0, 0, stInfo(STB_LOCAL, STT_SECTION), 0, 3});
+    (void)textSectionSymIdx;
+    (void)rodataSectionSymIdx;
+
+    std::vector<uint8_t> textData;
+    std::vector<uint32_t> funcOffsets;
+    funcOffsets.reserve(funcs.size());
+    static const uint8_t arm32Nop[4] = {0x00, 0xF0, 0x20, 0xE3};
+    for (const auto &fn : funcs)
+    {
+        if (textData.size() % 16)
+        {
+            size_t pad = 16 - (textData.size() % 16);
+            while (pad >= 4)
+            {
+                textData.insert(textData.end(), arm32Nop, arm32Nop + 4);
+                pad -= 4;
+            }
+            textData.insert(textData.end(), pad, 0);
+        }
+        funcOffsets.push_back(static_cast<uint32_t>(textData.size()));
+        textData.insert(textData.end(), fn.code.begin(), fn.code.end());
+    }
+
+    std::vector<uint8_t> rodataData;
+    std::vector<std::pair<std::string, uint32_t>> rodataSymbols;
+    std::unordered_map<std::string, uint32_t> rodataSeen;
+    for (const auto &fn : funcs)
+    {
+        for (const auto &rod : fn.rodata)
+        {
+            if (rodataSeen.count(rod.symbol))
+                continue;
+            uint32_t rodOff = static_cast<uint32_t>(rodataData.size());
+            rodataSeen[rod.symbol] = rodOff;
+            rodataSymbols.push_back({rod.symbol, rodOff});
+            rodataData.insert(rodataData.end(), rod.data.begin(), rod.data.end());
+            if (rodataData.size() % 8)
+                rodataData.insert(rodataData.end(), 8 - (rodataData.size() % 8), 0);
+        }
+    }
+
+    const uint16_t idx_text = 1;
+    const uint16_t idx_rel = 2;
+    const uint16_t idx_rodata = 3;
+    const uint16_t idx_symtab = 4;
+    const uint16_t idx_strtab = 5;
+    const uint16_t idx_shstrtab = 6;
+    const uint16_t total_sections = 9;
+    (void)idx_rel;
+
+    // Local rodata symbols (must precede GLOBAL symbols)
+    for (const auto &rs : rodataSymbols)
+    {
+        Elf32Sym s{};
+        s.st_name = strtab.intern(rs.first);
+        s.st_value = rs.second;
+        s.st_size = 0;
+        s.st_info = stInfo(STB_LOCAL, STT_OBJECT);
+        s.st_other = 0;
+        s.st_shndx = idx_rodata;
+        symbols.push_back(s);
+        symIdx[rs.first] = static_cast<uint32_t>(symbols.size()) - 1;
+    }
+
+    // Global function symbols
+    for (size_t k = 0; k < funcs.size(); ++k)
+    {
+        const auto &fn = funcs[k];
+        if (symIdx.count(fn.entrySymbol))
+        {
+            err = "duplicate function symbol in ELF object: " + fn.entrySymbol;
+            return false;
+        }
+        Elf32Sym s{};
+        s.st_name = strtab.intern(fn.entrySymbol);
+        s.st_value = funcOffsets[k];
+        s.st_size = static_cast<uint32_t>(fn.code.size());
+        s.st_info = stInfo(STB_GLOBAL, STT_FUNC);
+        s.st_other = 0;
+        s.st_shndx = idx_text;
+        symbols.push_back(s);
+        symIdx[fn.entrySymbol] = static_cast<uint32_t>(symbols.size()) - 1;
+    }
+
+    // Undefined external symbols
+    for (const auto &us : extraUndefined)
+    {
+        if (symIdx.count(us.name))
+            continue;
+        Elf32Sym s{};
+        s.st_name = strtab.intern(us.name);
+        s.st_value = 0;
+        s.st_size = 0;
+        s.st_info = stInfo(STB_GLOBAL, STT_NOTYPE);
+        s.st_other = 0;
+        s.st_shndx = SHN_UNDEF;
+        symbols.push_back(s);
+        symIdx[us.name] = static_cast<uint32_t>(symbols.size()) - 1;
+    }
+
+    // Relocations (.rel.text)
+    std::vector<Elf32Rel> relText;
+    for (size_t k = 0; k < funcs.size(); ++k)
+    {
+        const auto &fn = funcs[k];
+        for (const auto &r : fn.relocs)
+        {
+            auto it = symIdx.find(r.symbol);
+            if (it == symIdx.end())
+            {
+                err = "relocation against unknown symbol: " + r.symbol;
+                return false;
+            }
+            Elf32Rel er{};
+            er.r_offset = funcOffsets[k] + static_cast<uint32_t>(r.offset);
+            er.r_info = rInfo32(it->second, static_cast<uint32_t>(r.kind));
+            relText.push_back(er);
+        }
+    }
+
+    // Serialize .symtab and .rel.text explicitly
+    std::vector<uint8_t> symtabData;
+    symtabData.reserve(symbols.size() * 16);
+    auto pushU32Vec = [](std::vector<uint8_t> &v, uint32_t val) {
+        v.push_back(static_cast<uint8_t>(val & 0xff));
+        v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+        v.push_back(static_cast<uint8_t>((val >> 16) & 0xff));
+        v.push_back(static_cast<uint8_t>((val >> 24) & 0xff));
+    };
+    auto pushU16Vec = [](std::vector<uint8_t> &v, uint16_t val) {
+        v.push_back(static_cast<uint8_t>(val & 0xff));
+        v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+    };
+    for (const auto &s : symbols)
+    {
+        pushU32Vec(symtabData, s.st_name);
+        pushU32Vec(symtabData, s.st_value);
+        pushU32Vec(symtabData, s.st_size);
+        symtabData.push_back(s.st_info);
+        symtabData.push_back(s.st_other);
+        pushU16Vec(symtabData, s.st_shndx);
+    }
+
+    std::vector<uint8_t> relData;
+    relData.reserve(relText.size() * 8);
+    for (const auto &r : relText)
+    {
+        pushU32Vec(relData, r.r_offset);
+        pushU32Vec(relData, r.r_info);
+    }
+
+    // ARMv7-A + VFPv3-D16 + hard-float (Tag_ABI_VFP_args = 1) EABI attributes
+    static const uint8_t armAttrs[33] = {
+        0x41, 0x20, 0x00, 0x00, 0x00, 'a', 'e', 'a', 'b', 'i', 0x00,
+        0x01, 0x16, 0x00, 0x00, 0x00,
+        0x05, '7', '-', 'A', 0x00,
+        0x06, 0x0a,
+        0x07, 0x41,
+        0x08, 0x01,
+        0x09, 0x02,
+        0x0a, 0x04,
+        0x1c, 0x01,
+    };
+
+    // Layout section offsets (aligned to 8 bytes; 52-byte header padded to 56)
+    uint32_t off = alignUp8(52u);
+    uint32_t off_text = off;
+    off = alignUp8(off + static_cast<uint32_t>(textData.size()));
+    uint32_t off_rel = off;
+    off = alignUp8(off + static_cast<uint32_t>(relData.size()));
+    uint32_t off_rodata = off;
+    off = alignUp8(off + static_cast<uint32_t>(rodataData.size()));
+    uint32_t off_symtab = off;
+    off = alignUp8(off + static_cast<uint32_t>(symtabData.size()));
+    uint32_t off_strtab = off;
+    off = alignUp8(off + static_cast<uint32_t>(strtab.bytes.size()));
+    uint32_t off_shstrtab = off;
+    off = alignUp8(off + static_cast<uint32_t>(shstrtab.bytes.size()));
+    uint32_t off_armattrs = off;
+    off = alignUp8(off + static_cast<uint32_t>(sizeof(armAttrs)));
+    uint32_t off_shdrs = off;
+
+    // Write 52-byte ELF32 header + 4-byte alignment padding
+    const uint8_t e_ident[16] = {0x7f, 'E', 'L', 'F', ELFCLASS32, ELFDATA2LSB, EV_CURRENT, ELFOSABI_NONE};
+    writeBytes(out, e_ident, 16);
+    writeU16(out, ET_REL);
+    writeU16(out, EM_ARM);
+    writeU32(out, EV);
+    writeU32(out, 0);               // e_entry
+    writeU32(out, 0);               // e_phoff
+    writeU32(out, off_shdrs);       // e_shoff
+    writeU32(out, EF_ARM_EABI_VER5);// e_flags
+    writeU16(out, 52);              // e_ehsize
+    writeU16(out, 0);               // e_phentsize
+    writeU16(out, 0);               // e_phnum
+    writeU16(out, 40);              // e_shentsize
+    writeU16(out, total_sections);  // e_shnum
+    writeU16(out, idx_shstrtab);    // e_shstrndx
+    writePad8(out, 52);
+
+    // Write sections
+    out.write(reinterpret_cast<const char *>(textData.data()), textData.size());
+    writePad8(out, textData.size());
+    out.write(reinterpret_cast<const char *>(relData.data()), relData.size());
+    writePad8(out, relData.size());
+    out.write(reinterpret_cast<const char *>(rodataData.data()), rodataData.size());
+    writePad8(out, rodataData.size());
+    out.write(reinterpret_cast<const char *>(symtabData.data()), symtabData.size());
+    writePad8(out, symtabData.size());
+    out.write(reinterpret_cast<const char *>(strtab.bytes.data()), strtab.bytes.size());
+    writePad8(out, strtab.bytes.size());
+    out.write(reinterpret_cast<const char *>(shstrtab.bytes.data()), shstrtab.bytes.size());
+    writePad8(out, shstrtab.bytes.size());
+    out.write(reinterpret_cast<const char *>(armAttrs), sizeof(armAttrs));
+    writePad8(out, sizeof(armAttrs));
+
+    uint32_t firstGlobal = 0;
+    for (const auto &sym : symbols)
+    {
+        if ((sym.st_info >> 4) == STB_LOCAL)
+            firstGlobal++;
+        else
+            break;
+    }
+
+    // Write 9 ELF32 section headers (40 bytes each)
+    writeElf32Shdr(out, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0);
+    writeElf32Shdr(out, sh_text, SHT_PROGBITS, static_cast<uint32_t>(SHF_ALLOC | SHF_EXECINSTR), 0, off_text,
+                   static_cast<uint32_t>(textData.size()), 0, 0, 16, 0);
+    writeElf32Shdr(out, sh_rel, SHT_REL, 0, 0, off_rel, static_cast<uint32_t>(relData.size()), idx_symtab, idx_text,
+                   4, 8);
+    writeElf32Shdr(out, sh_rodata, SHT_PROGBITS, static_cast<uint32_t>(SHF_ALLOC), 0, off_rodata,
+                   static_cast<uint32_t>(rodataData.size()), 0, 0, 8, 0);
+    writeElf32Shdr(out, sh_symtab, SHT_SYMTAB, 0, 0, off_symtab, static_cast<uint32_t>(symtabData.size()), idx_strtab,
+                   firstGlobal, 4, 16);
+    writeElf32Shdr(out, sh_strtab, SHT_STRTAB, 0, 0, off_strtab, static_cast<uint32_t>(strtab.bytes.size()), 0, 0, 1,
+                   0);
+    writeElf32Shdr(out, sh_shstrtab, SHT_STRTAB, 0, 0, off_shstrtab, static_cast<uint32_t>(shstrtab.bytes.size()), 0,
+                   0, 1, 0);
+    writeElf32Shdr(out, sh_gnustack, SHT_PROGBITS, 0, 0, off_shdrs, 0, 0, 0, 1, 0);
+    writeElf32Shdr(out, sh_armattrs, SHT_ARM_ATTRIBUTES, 0, 0, off_armattrs,
+                   static_cast<uint32_t>(sizeof(armAttrs)), 0, 0, 1, 0);
+
+    out.close();
+    return true;
+}
+
 bool ElfWriter::write(const std::string &path, const BackendResult &func, const std::vector<Symbol> &extraUndefined,
                       std::string &err, TargetArch arch)
 {
@@ -241,6 +585,11 @@ bool ElfWriter::write(const std::string &path, const std::vector<BackendResult> 
     {
         err = "cannot write ELF object with no functions";
         return false;
+    }
+
+    if (arch == TargetArch::Arm32)
+    {
+        return writeElf32Arm(path, funcs, extraUndefined, err);
     }
 
     std::ofstream out(path, std::ios::binary);

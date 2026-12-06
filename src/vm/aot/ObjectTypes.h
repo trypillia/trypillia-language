@@ -23,6 +23,11 @@ enum class RelocKind : uint32_t
     R_AARCH64_ADR_PREL_PG_HI21 = 275,
     R_AARCH64_ADD_ABS_LO12_NC = 277,
     R_AARCH64_CALL26 = 283,
+
+    // ARM32 relocations (ELF32 SHT_REL)
+    R_ARM_CALL = 28,
+    R_ARM_MOVW_PREL_NC = 45,
+    R_ARM_MOVT_PREL = 46,
 };
 
 struct Reloc
@@ -53,10 +58,13 @@ enum class TargetArch
 {
     X86_64,
     AArch64,
+    Arm32,
 };
 
 #if defined(__aarch64__) || defined(_M_ARM64)
 static constexpr TargetArch kDefaultTargetArch = TargetArch::AArch64;
+#elif defined(__arm__) || defined(_M_ARM)
+static constexpr TargetArch kDefaultTargetArch = TargetArch::Arm32;
 #else
 static constexpr TargetArch kDefaultTargetArch = TargetArch::X86_64;
 #endif
