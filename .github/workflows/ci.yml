@@ -115,6 +115,31 @@ jobs:
       - name: AOT fuzz (random programs, interpreter vs --aot)
         run: python3 aot_tests/fuzz_aot.py build/trypillia build/libtrypillia_rt.a 150 ${{ github.run_number }}
 
+  linux-armhf:
+    name: Build + tests (Linux ARM32 armhf)
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - name: Install dependencies
+        run: |
+          dpkg --add-architecture armhf
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++-arm-linux-gnueabihf gcc-arm-linux-gnueabihf \
+            libffi-dev:armhf qemu-user cmake ninja-build pkg-config \
+            python3 git ca-certificates
+
+      - uses: actions/checkout@v7
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-armhf.cmake
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
   linux-asan:
     name: AddressSanitizer (Linux x86-64)
     runs-on: ubuntu-latest
