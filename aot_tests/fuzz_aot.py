@@ -13,6 +13,7 @@ Standard library only.
 """
 import os
 import random
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -144,6 +145,7 @@ def main():
     count = int(sys.argv[3]) if len(sys.argv) > 3 else 100
     seed = int(sys.argv[4]) if len(sys.argv) > 4 else 1
     env = dict(os.environ, TRYPILLIA_RT_PATH=rt)
+    emu = shlex.split(os.environ.get("TRYPILLIA_EMU", ""))
     rng = random.Random(seed)
     gen = Gen(rng)
 
@@ -158,20 +160,20 @@ def main():
         with open(path, "w") as f:
             f.write(src)
         try:
-            erc, eout, eerr = run([try_bin, path])
+            erc, eout, eerr = run(emu + [try_bin, path], env=env)
         except subprocess.TimeoutExpired:
             skipped += 1
             continue
         if "Error while parsing" in eerr:
             skipped += 1
             continue
-        brc, _, berr = run([try_bin, "build", "--aot", path, binp], env=env)
+        brc, _, berr = run(emu + [try_bin, "build", "--aot", path, binp], env=env)
         if brc != 0:
             print("[seed %d #%d] build --aot failed:\n%s\n%s" % (seed, n, berr.strip()[-300:], src))
             bad += 1
             continue
         try:
-            grc, gout, gerr = run([binp])
+            grc, gout, gerr = run(emu + [binp], env=env)
         except subprocess.TimeoutExpired:
             grc, gout, gerr = -999, b"", "timeout"
         if erc == 1:

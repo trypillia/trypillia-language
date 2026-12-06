@@ -31,6 +31,10 @@ to_native() {
 if [ -n "$RT" ]; then
     export TRYPILLIA_RT_PATH="$(to_native "$(cd "$(dirname "$RT")" && pwd)/$(basename "$RT")")"
 fi
+EMU=()
+if [ -n "${TRYPILLIA_EMU:-}" ]; then
+    read -r -a EMU <<< "$TRYPILLIA_EMU"
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -58,7 +62,7 @@ for src in "$DIR"/*.try; do
     bin_native="$(to_native "$bin")"
 
     if [[ "$name" == reject_* ]]; then
-        if "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
+        if ${EMU[@]+"${EMU[@]}"} "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
             note_fail "$name" "expected build --aot to be refused, but it succeeded"
         elif [ -e "$bin" ]; then
             note_fail "$name" "build was refused but left a binary behind"
@@ -69,7 +73,7 @@ for src in "$DIR"/*.try; do
         continue
     fi
 
-    timeout 30 "$TRY" "$src_native" >"$WORK/$name.exp.out" 2>"$WORK/$name.exp.err"
+    timeout 30 ${EMU[@]+"${EMU[@]}"} "$TRY" "$src_native" >"$WORK/$name.exp.out" 2>"$WORK/$name.exp.err"
     exp_rc=$?
 
     # The interpreter exits 0 even after a parse error (it runs the statements
@@ -79,12 +83,12 @@ for src in "$DIR"/*.try; do
         continue
     fi
 
-    if ! "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
+    if ! ${EMU[@]+"${EMU[@]}"} "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
         note_fail "$name" "build --aot failed:" "$(tail -3 "$WORK/$name.build" | tr '\n' ' ')"
         continue
     fi
 
-    timeout 30 "$bin" >"$WORK/$name.got.out" 2>"$WORK/$name.got.err"
+    timeout 30 ${EMU[@]+"${EMU[@]}"} "$bin" >"$WORK/$name.got.out" 2>"$WORK/$name.got.err"
     got_rc=$?
 
     problems=()
