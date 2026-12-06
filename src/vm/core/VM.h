@@ -2,7 +2,9 @@
 #define TRYPILLIA_VM_H
 
 #include <csetjmp>
+#ifndef TRYPILLIA_EMBEDDED
 #include <csignal>
+#endif
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -24,12 +26,22 @@ struct CallFrame
     int stackStart;
 };
 
+#ifndef STACK_MAX
+#ifdef TRYPILLIA_EMBEDDED
+#define STACK_MAX 1024
+#else
 #define STACK_MAX 8192
+#endif
+#endif
 static constexpr size_t STACK_BYTES = STACK_MAX * sizeof(VMValue);
 static constexpr size_t GUARD_SIZE = 4096;
 
 class VM;
+#ifdef TRYPILLIA_EMBEDDED
+extern VM *currentVM;
+#else
 extern thread_local VM *currentVM;
+#endif
 
 class VM
 {
@@ -37,7 +49,11 @@ class VM
     std::vector<CallFrame> frames;
     Obj *objects = nullptr;
     size_t bytesAllocated = 0;
+#ifdef TRYPILLIA_EMBEDDED
+    size_t nextGC = 64 * 1024;
+#else
     size_t nextGC = 1024 * 1024;
+#endif
     VMValue *stack;
     VMValue *stackTop;
     bool stackIsMMap = false;

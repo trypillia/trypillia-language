@@ -574,6 +574,17 @@ SymbolTable *SemanticAnalyzer::analyze(ASTNode *ast)
     SymbolTable *globals = new SymbolTable();
     std::unordered_set<std::string> loadedModules;
     SemanticVisitor visitor(globals);
+    for (const auto &name : extraGlobals)
+    {
+        if (!globals->resolve(name))
+        {
+            Symbol sym;
+            sym.name = name;
+            sym.type = "any";
+            sym.isConst = false;
+            globals->define(sym);
+        }
+    }
     visitor.currentFilename = this->currentFilename;
     visitor.loadedModules = &loadedModules;
     ast->accept(&visitor);

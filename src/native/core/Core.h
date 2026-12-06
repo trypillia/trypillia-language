@@ -8,6 +8,9 @@ namespace StdLib
 {
 namespace Core
 {
+using PrintCallback = void (*)(const char *text, void *userData);
+void setPrintCallback(PrintCallback cb, void *userData = nullptr);
+
 void registerAll(VM *vm);
 void registerSymbols(SymbolTable *scope);
 } // namespace Core

@@ -1,8 +1,10 @@
 #include "ModuleLoader.h"
 
+#ifndef TRYPILLIA_EMBEDDED
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#endif
 
 #include "../lexer/Lexer.h"
 #include "../parser/Parser.h"
@@ -28,6 +30,7 @@ std::string ModuleLoader::resolvePath(const std::string &filename, const std::st
         }
     }
 
+#ifndef TRYPILLIA_EMBEDDED
     std::ifstream file(path);
     if (!file.is_open())
     {
@@ -41,6 +44,7 @@ std::string ModuleLoader::resolvePath(const std::string &filename, const std::st
             return libPath;
         }
     }
+#endif
     return path;
 }
 
@@ -48,6 +52,13 @@ ModuleLoadResult ModuleLoader::load(const std::string &filename, const std::stri
                                     std::unordered_set<std::string> &loadedModules)
 {
     ModuleLoadResult result;
+#ifdef TRYPILLIA_EMBEDDED
+    (void)currentFile;
+    (void)loadedModules;
+    result.ok = false;
+    result.error = "File imports are not supported in embedded mode ('" + stripQuotes(filename) + "')";
+    return result;
+#else
     std::string path = resolvePath(filename, currentFile);
 
     std::ifstream file(path);
@@ -75,4 +86,5 @@ ModuleLoadResult ModuleLoader::load(const std::string &filename, const std::stri
         result.error = "Parse error in '" + stripQuotes(filename) + "'";
     }
     return result;
+#endif
 }

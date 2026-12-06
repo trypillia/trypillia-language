@@ -1,21 +1,35 @@
 #include "Random.h"
 
+#include <chrono>
+#include <cstdint>
 #include <iomanip>
 #include <random>
 #include <sstream>
 #include <string>
+#ifdef ESP_PLATFORM
+#include <esp_random.h>
+#endif
 
 namespace StdLib
 {
 namespace RandomModule
 {
 
-// Use a thread-local random engine for thread safety and performance
+// Use a thread-local random engine on desktop; avoid TLS / random_device on embedded MCUs
 static std::mt19937 &getEngine()
 {
+#ifdef TRYPILLIA_EMBEDDED
+#ifdef ESP_PLATFORM
+    static std::mt19937 engine(esp_random());
+#else
+    static std::mt19937 engine(static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+#endif
+    return engine;
+#else
     static thread_local std::random_device rd;
     static thread_local std::mt19937 engine(rd());
     return engine;
+#endif
 }
 
 static VMValue randomInt(int argCount, VMValue *args)

@@ -208,10 +208,12 @@ struct ObjNative : public Obj
     std::string name;
     int arity;
     NativeFn function;
+    void *userData = nullptr;
     bool isAbstract = false;
     VMAccessModifier accessModifier = VMAccessModifier::PUBLIC;
 
-    ObjNative(std::string n, int a, NativeFn f) : Obj(ObjType::OBJ_NATIVE), name(n), arity(a), function(f)
+    ObjNative(std::string n, int a, NativeFn f, void *ud = nullptr)
+        : Obj(ObjType::OBJ_NATIVE), name(n), arity(a), function(f), userData(ud)
     {
     }
 };

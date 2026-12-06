@@ -1,6 +1,8 @@
 #include "Promise.h"
 
+#ifndef TRYPILLIA_EMBEDDED
 #include <csignal>
+#endif
 
 namespace StdLib
 {

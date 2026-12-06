@@ -2,21 +2,28 @@
 
 #include "../memory/GC.h"
 
+#include <csetjmp>
+#ifndef TRYPILLIA_EMBEDDED
 #ifdef _WIN32
 #include <malloc.h>
 #include <windows.h>
 #else
 #include <sys/mman.h>
 #endif
-#include <csetjmp>
 #include <csignal>
 #include <mutex>
+#endif
 
-thread_local VM *currentVM = nullptr;
 struct JmpBufHolder
 {
     jmp_buf buf;
 };
+
+#ifdef TRYPILLIA_EMBEDDED
+VM *currentVM = nullptr;
+static JmpBufHolder *stackOverflowJmpBuf = nullptr;
+#else
+thread_local VM *currentVM = nullptr;
 static thread_local JmpBufHolder *stackOverflowJmpBuf = nullptr;
 static std::once_flag guardHandlerFlag;
 
@@ -72,6 +79,7 @@ static void installGuardHandler()
     std::call_once(guardHandlerFlag, []() { AddVectoredExceptionHandler(1, windowsStackOverflowHandler); });
 }
 #endif
+#endif // TRYPILLIA_EMBEDDED
 
 #include <cmath>
 #include <iostream>
@@ -82,6 +90,15 @@ static void installGuardHandler()
 
 VM::VM()
 {
+#ifdef TRYPILLIA_EMBEDDED
+    stack = new VMValue[STACK_MAX]();
+    stackIsMMap = false;
+    stackTop = stack;
+    openUpvalues = nullptr;
+
+    currentVM = this;
+    StdLib::registerAll(this);
+#else
     installGuardHandler();
 
 #ifndef _WIN32
@@ -129,17 +146,33 @@ VM::VM()
 
     currentVM = this;
     StdLib::registerAll(this);
+#endif // TRYPILLIA_EMBEDDED
 }
 
 VM::~VM()
 {
+#ifdef TRYPILLIA_EMBEDDED
+    globals.clear();
+    frames.clear();
+    microtaskQueue.clear();
+    promiseMicrotasks.clear();
+    openUpvalues = nullptr;
+    while (objects)
+    {
+        Obj *next = objects->nextObj;
+        delete objects;
+        objects = next;
+    }
+    if (currentVM == this)
+        currentVM = nullptr;
+#endif
     if (stack)
     {
         if (stackIsMMap)
         {
 #ifdef _WIN32
             VirtualFree(stack, 0, MEM_RELEASE);
-#else
+#elif !defined(TRYPILLIA_EMBEDDED)
             munmap(stack, STACK_BYTES + GUARD_SIZE);
 #endif
         }
@@ -175,6 +208,15 @@ void VM::resetStack()
 
 void VM::push(VMValue value)
 {
+#ifdef TRYPILLIA_EMBEDDED
+    if (stackTop >= stack + STACK_MAX)
+    {
+        if (stackOverflowJmpBuf)
+            longjmp(stackOverflowJmpBuf->buf, 1);
+        runtimeError("Stack overflow.");
+        return;
+    }
+#endif
     *stackTop++ = value;
 }
 

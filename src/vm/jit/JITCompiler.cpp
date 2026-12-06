@@ -1,5 +1,15 @@
 #include "JITCompiler.h"
 
+#ifdef TRYPILLIA_EMBEDDED
+
+JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
+{
+    (void)function;
+    return nullptr;
+}
+
+#else
+
 #include <string>
 
 #include "../aot/IRLowering.h"
@@ -20,3 +30,5 @@ JitFunc JITCompiler::compileMathFunction(ObjFunction *function)
     function->jitFrameSlots = ir.frameSlots;
     return trypillia::jit::SljitIRBackend::compile(ir);
 }
+
+#endif

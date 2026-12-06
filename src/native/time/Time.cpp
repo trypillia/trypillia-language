@@ -4,7 +4,12 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#ifndef TRYPILLIA_EMBEDDED
 #include <thread>
+#elif defined(ESP_PLATFORM)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 
 namespace StdLib
 {
@@ -24,7 +29,19 @@ static VMValue timeSleep(int argCount, VMValue *args)
     if (argCount != 1 || !args[0].isNumber())
         return nullptr;
     double ms = args[0].asNumber();
+    if (ms <= 0)
+        return nullptr;
+#ifndef TRYPILLIA_EMBEDDED
     std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long long>(ms)));
+#elif defined(ESP_PLATFORM)
+    TickType_t ticks = pdMS_TO_TICKS(static_cast<uint32_t>(ms));
+    vTaskDelay(ticks > 0 ? ticks : 1);
+#else
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(ms));
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+    }
+#endif
     return nullptr;
 }
 

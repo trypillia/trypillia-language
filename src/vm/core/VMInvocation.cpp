@@ -2,7 +2,9 @@
 #include <string>
 #include <string_view>
 
+#ifndef TRYPILLIA_EMBEDDED
 #include "../jit/JitFrame.h"
+#endif
 #include "../memory/ObjectRuntime.h"
 #include "VM.h"
 
@@ -234,6 +236,7 @@ bool VM::executeCall(uint8_t argCount)
             return false;
         }
 
+#ifndef TRYPILLIA_EMBEDDED
         JitFunc nativeJitFunc = nullptr;
         auto funcPtr = function;
         if (compiledFuncs.count(funcPtr))
@@ -286,6 +289,7 @@ bool VM::executeCall(uint8_t argCount)
             }
             // Fall through to interpreter if not all numbers or deopt triggered
         }
+#endif
         CallFrame newFrame;
         newFrame.closure = closure;
         newFrame.ip = function->chunk->code.data();

@@ -1,10 +1,17 @@
 #include "Serializer.h"
 
-#include <filesystem>
+#include <cstring>
 #include <iostream>
+#include <sstream>
+#ifndef TRYPILLIA_EMBEDDED
+#include <filesystem>
+#include <fstream>
 #include <system_error>
+#endif
 
 #define MAGIC "TRYC"
+#define BUFFER_MAGIC "TRYB"
+#define BUFFER_VERSION 1
 #define VERSION 1
 
 enum ValueType
@@ -18,6 +25,7 @@ enum ValueType
 
 // .tryc serialization removed in favor of standalone executables
 
+#ifndef TRYPILLIA_EMBEDDED
 bool Serializer::buildStandalone(ObjFunction *function, const std::string &trypilliaExePath,
                                  const std::string &outputPath)
 {
@@ -92,8 +100,41 @@ ObjFunction *Serializer::loadEmbeddedBytecode(const std::string &currentExePath)
 
     return readFunction(in);
 }
+#endif // TRYPILLIA_EMBEDDED
 
-void Serializer::writeFunction(std::ofstream &out, ObjFunction *function)
+bool Serializer::serializeToBuffer(ObjFunction *function, std::vector<uint8_t> &outBuffer)
+{
+    if (!function || !function->chunk)
+        return false;
+
+    std::ostringstream oss(std::ios::binary);
+    oss.write(BUFFER_MAGIC, 4);
+    uint8_t version = BUFFER_VERSION;
+    oss.write(reinterpret_cast<const char *>(&version), sizeof(version));
+    writeFunction(oss, function);
+    if (!oss.good())
+        return false;
+
+    std::string raw = oss.str();
+    outBuffer.assign(raw.begin(), raw.end());
+    return true;
+}
+
+ObjFunction *Serializer::deserializeFromBuffer(const uint8_t *data, size_t size)
+{
+    if (!data || size < 5)
+        return nullptr;
+    if (std::memcmp(data, BUFFER_MAGIC, 4) != 0)
+        return nullptr;
+    if (static_cast<uint8_t>(data[4]) != BUFFER_VERSION)
+        return nullptr;
+
+    std::string raw(reinterpret_cast<const char *>(data + 5), size - 5);
+    std::istringstream iss(raw, std::ios::binary);
+    return readFunction(iss);
+}
+
+void Serializer::writeFunction(std::ostream &out, ObjFunction *function)
 {
     writeString(out, function->name);
     out.write(reinterpret_cast<const char *>(&function->arity), sizeof(function->arity));
@@ -104,7 +145,7 @@ void Serializer::writeFunction(std::ofstream &out, ObjFunction *function)
     writeChunk(out, function->chunk);
 }
 
-ObjFunction *Serializer::readFunction(std::ifstream &in)
+ObjFunction *Serializer::readFunction(std::istream &in)
 {
     auto function = new ObjFunction();
     function->name = readString(in);
@@ -112,10 +153,12 @@ ObjFunction *Serializer::readFunction(std::ifstream &in)
     in.read(reinterpret_cast<char *>(&function->maxArity), sizeof(function->maxArity));
     in.read(reinterpret_cast<char *>(&function->isAbstract), sizeof(function->isAbstract));
     function->chunk = readChunk(in);
+    if (!in || !function->chunk)
+        return nullptr;
     return function;
 }
 
-void Serializer::writeChunk(std::ofstream &out, Chunk *chunk)
+void Serializer::writeChunk(std::ostream &out, Chunk *chunk)
 {
     uint32_t codeSize = static_cast<uint32_t>(chunk->code.size());
     out.write(reinterpret_cast<const char *>(&codeSize), sizeof(codeSize));
@@ -135,37 +178,49 @@ void Serializer::writeChunk(std::ofstream &out, Chunk *chunk)
     }
 }
 
-Chunk *Serializer::readChunk(std::ifstream &in)
+Chunk *Serializer::readChunk(std::istream &in)
 {
     auto chunk = new Chunk();
 
-    uint32_t codeSize;
+    uint32_t codeSize = 0;
     in.read(reinterpret_cast<char *>(&codeSize), sizeof(codeSize));
+    if (!in)
+        return nullptr;
     if (codeSize > 0)
     {
         chunk->code.resize(codeSize);
         in.read(reinterpret_cast<char *>(chunk->code.data()), codeSize);
+        if (!in)
+            return nullptr;
     }
 
-    uint32_t linesSize;
+    uint32_t linesSize = 0;
     in.read(reinterpret_cast<char *>(&linesSize), sizeof(linesSize));
+    if (!in)
+        return nullptr;
     if (linesSize > 0)
     {
         chunk->lines.resize(linesSize);
         in.read(reinterpret_cast<char *>(chunk->lines.data()), linesSize * sizeof(int));
+        if (!in)
+            return nullptr;
     }
 
-    uint32_t constSize;
+    uint32_t constSize = 0;
     in.read(reinterpret_cast<char *>(&constSize), sizeof(constSize));
+    if (!in)
+        return nullptr;
     for (uint32_t i = 0; i < constSize; ++i)
     {
         chunk->constants.push_back(readValue(in));
+        if (!in)
+            return nullptr;
     }
 
     return chunk;
 }
 
-void Serializer::writeValue(std::ofstream &out, const VMValue &value)
+void Serializer::writeValue(std::ostream &out, const VMValue &value)
 {
     if (value.isNil())
     {
@@ -208,22 +263,24 @@ void Serializer::writeValue(std::ofstream &out, const VMValue &value)
     }
 }
 
-VMValue Serializer::readValue(std::ifstream &in)
+VMValue Serializer::readValue(std::istream &in)
 {
-    uint8_t type;
+    uint8_t type = 0;
     in.read(reinterpret_cast<char *>(&type), 1);
+    if (!in)
+        return nullptr;
 
     switch (type)
     {
     case VAL_NIL:
         return nullptr;
     case VAL_BOOL: {
-        bool b;
+        bool b = false;
         in.read(reinterpret_cast<char *>(&b), sizeof(b));
         return b;
     }
     case VAL_DOUBLE: {
-        double d;
+        double d = 0.0;
         in.read(reinterpret_cast<char *>(&d), sizeof(d));
         return d;
     }
@@ -236,7 +293,7 @@ VMValue Serializer::readValue(std::ifstream &in)
     }
 }
 
-void Serializer::writeString(std::ofstream &out, const std::string &str)
+void Serializer::writeString(std::ostream &out, const std::string &str)
 {
     uint32_t len = static_cast<uint32_t>(str.length());
     out.write(reinterpret_cast<const char *>(&len), sizeof(len));
@@ -244,13 +301,15 @@ void Serializer::writeString(std::ofstream &out, const std::string &str)
         out.write(str.c_str(), len);
 }
 
-std::string Serializer::readString(std::ifstream &in)
+std::string Serializer::readString(std::istream &in)
 {
-    uint32_t len;
+    uint32_t len = 0;
     in.read(reinterpret_cast<char *>(&len), sizeof(len));
-    if (len == 0)
+    if (!in || len == 0)
         return "";
     std::string str(len, '\0');
     in.read(&str[0], len);
+    if (!in)
+        return "";
     return str;
 }

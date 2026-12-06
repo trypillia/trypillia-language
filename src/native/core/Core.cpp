@@ -13,6 +13,15 @@ namespace Core
 
 // currentVM defined in VM.cpp
 
+static PrintCallback gPrintCallback = nullptr;
+static void *gPrintUserData = nullptr;
+
+void setPrintCallback(PrintCallback cb, void *userData)
+{
+    gPrintCallback = cb;
+    gPrintUserData = userData;
+}
+
 static std::string stringify(const VMValue &val, bool inContainer = false)
 {
     if (val.isNumber())
@@ -100,18 +109,31 @@ static std::string stringify(const VMValue &val, bool inContainer = false)
 
 static VMValue printNative(int argCount, VMValue *args)
 {
+    std::string line;
     for (int i = 0; i < argCount; i++)
     {
-        std::cout << stringify(args[i]);
+        line += stringify(args[i]);
         if (i < argCount - 1)
-            std::cout << " ";
+            line += " ";
     }
-    std::cout << std::endl;
+    if (gPrintCallback)
+    {
+        gPrintCallback(line.c_str(), gPrintUserData);
+    }
+    else
+    {
+        std::cout << line << std::endl;
+    }
     return nullptr;
 }
 
 static VMValue inputNative(int argCount, VMValue *args)
 {
+#ifdef TRYPILLIA_EMBEDDED
+    (void)argCount;
+    (void)args;
+    return std::string("");
+#else
     if (argCount == 1 && args[0].isString())
     {
         std::cout << args[0].asString()->flatten();
@@ -119,6 +141,7 @@ static VMValue inputNative(int argCount, VMValue *args)
     std::string line;
     std::getline(std::cin, line);
     return line;
+#endif
 }
 
 // --- Error ---
