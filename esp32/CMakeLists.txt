@@ -24,13 +24,14 @@ idf_component_register(
         "../src/native/list/List.cpp"
         "../src/native/map/Map.cpp"
         "../src/native/math/Math.cpp"
+        "../src/native/net/Net.cpp"
         "../src/native/promise/Promise.cpp"
         "../src/native/random/Random.cpp"
         "../src/native/string/String.cpp"
         "../src/native/time/Time.cpp"
         "../src/embedded/EmbeddedAPI.cpp"
     INCLUDE_DIRS "../include"
-    REQUIRES freertos esp_hw_support
+    REQUIRES freertos esp_hw_support lwip esp_http_client mbedtls
 )
 
 target_compile_definitions(${COMPONENT_LIB} PUBLIC TRYPILLIA_EMBEDDED=1)

@@ -32,4 +32,13 @@ idf.py -p /dev/ttyUSB0 flash monitor
 ### Notes
 - The VM stack defaults to `STACK_MAX = 1024` (8 KB) and `nextGC = 64 KB` in embedded mode, with software stack-overflow checks (`setjmp`/`longjmp`).
 - `esp32/example/sdkconfig.defaults` sets `CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384`, `CONFIG_COMPILER_CXX_EXCEPTIONS=y`, `CONFIG_COMPILER_CXX_RTTI=y`, and `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y`.
-- File `import` / `load` and desktop modules (`FS`, `Net`, `WebSocket`, `OS`, `Terminal`, `Worker`, `Crypto`, `FFI`, `Test`, JIT, AOT) are excluded in `TRYPILLIA_EMBEDDED` mode.
+- `Net` (`Http.get`, `Http.post`, and `Socket.connect` / `listen` / `accept` / `send` / `recv` / `close`) is enabled in ESP-IDF builds via `esp_http_client` (HTTP and HTTPS with `esp_crt_bundle`) and lwIP BSD sockets. For bare-metal builds without lwIP, plug in custom callbacks using `trypillia_set_net_transport()`.
+
+```try
+let res = Http.get("https://httpbin.org/get");
+if (res.isOk) {
+    print("Response:", res.unwrap());
+}
+```
+
+- File `import` / `load` and other desktop modules (`FS`, `WebSocket`, `OS`, `Terminal`, `Worker`, `Crypto`, `FFI`, `Test`, JIT, AOT) remain excluded in `TRYPILLIA_EMBEDDED` mode.
