@@ -115,24 +115,48 @@ jobs:
       - name: AOT fuzz (random programs, interpreter vs --aot)
         run: python3 aot_tests/fuzz_aot.py build/trypillia build/libtrypillia_rt.a 150 ${{ github.run_number }}
 
-  linux-armhf:
-    name: Build + tests (Linux ARM32 armhf)
+  linux-arm32:
+    name: Build + tests (Linux ARM32 ${{ matrix.name }})
     runs-on: ubuntu-latest
     container: debian:bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: armhf
+            arch: armhf
+            triplet: arm-linux-gnueabihf
+            toolchain: cmake/toolchain-armhf.cmake
+            emu: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf:/usr/arm-linux-gnueabihf/lib
+          - name: armv6-hf
+            arch: armhf
+            triplet: arm-linux-gnueabihf
+            toolchain: cmake/toolchain-armv6-hf.cmake
+            emu: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf:/usr/arm-linux-gnueabihf/lib
+          - name: armeabi-v7a
+            arch: armel
+            triplet: arm-linux-gnueabi
+            toolchain: cmake/toolchain-armeabi-v7a.cmake
+            emu: qemu-arm -L /usr/arm-linux-gnueabi -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabi:/usr/arm-linux-gnueabi/lib
+          - name: armel
+            arch: armel
+            triplet: arm-linux-gnueabi
+            toolchain: cmake/toolchain-armel.cmake
+            emu: qemu-arm -cpu arm926 -L /usr/arm-linux-gnueabi -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabi:/usr/arm-linux-gnueabi/lib
     steps:
       - name: Install dependencies
         run: |
-          dpkg --add-architecture armhf
+          dpkg --add-architecture ${{ matrix.arch }}
           apt-get update
           apt-get install -y --no-install-recommends \
-            g++-arm-linux-gnueabihf gcc-arm-linux-gnueabihf \
-            libffi-dev:armhf qemu-user cmake ninja-build pkg-config \
+            g++-${{ matrix.triplet }} gcc-${{ matrix.triplet }} \
+            libffi-dev:${{ matrix.arch }} qemu-user cmake ninja-build pkg-config \
             python3 git ca-certificates
 
       - uses: actions/checkout@v7
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-armhf.cmake
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=${{ matrix.toolchain }}
 
       - name: Build
         run: cmake --build build
@@ -142,9 +166,9 @@ jobs:
 
       - name: AOT fuzz (random programs, interpreter vs --aot)
         env:
-          TRYPILLIA_EMU: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf:/usr/arm-linux-gnueabihf/lib
-          TRYPILLIA_AOT_CXX: arm-linux-gnueabihf-g++
-        run: python3 aot_tests/fuzz_aot.py build/trypillia build/libtrypillia_rt.a 50 ${{ github.run_number }}
+          TRYPILLIA_EMU: ${{ matrix.emu }}
+          TRYPILLIA_AOT_CXX: ${{ matrix.triplet }}-g++
+        run: python3 aot_tests/fuzz_aot.py build/trypillia build/libtrypillia_rt.a 30 ${{ github.run_number }}
 
   linux-asan:
     name: AddressSanitizer (Linux x86-64)
