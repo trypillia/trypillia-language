@@ -140,6 +140,12 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: AOT fuzz (random programs, interpreter vs --aot)
+        env:
+          TRYPILLIA_EMU: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf:/usr/arm-linux-gnueabihf/lib
+          TRYPILLIA_AOT_CXX: arm-linux-gnueabihf-g++
+        run: python3 aot_tests/fuzz_aot.py build/trypillia build/libtrypillia_rt.a 50 ${{ github.run_number }}
+
   linux-asan:
     name: AddressSanitizer (Linux x86-64)
     runs-on: ubuntu-latest
