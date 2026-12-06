@@ -75,7 +75,8 @@ bool Linker::link(const std::string &outPath, const std::vector<std::string> &ob
     cmd << "c++ -arch x86_64";
 #endif
 #else
-    cmd << "c++";
+    const char *cxx = std::getenv("TRYPILLIA_AOT_CXX");
+    cmd << ((cxx && cxx[0] != '\0') ? cxx : "c++");
 #endif
     for (const auto &obj : objectFiles)
     {

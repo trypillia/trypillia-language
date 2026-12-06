@@ -12,6 +12,7 @@
 #include "IRLowering.h"
 #include "IROptimizer.h"
 #include "Linker.h"
+#include "arm32/Arm32ObjectBackend.h"
 #include "arm64/Arm64ObjectBackend.h"
 #include "object/CoffWriter.h"
 #include "object/ElfWriter.h"
@@ -53,6 +54,8 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
 
 #if defined(__aarch64__) || defined(_M_ARM64)
         auto be = arm64::Arm64ObjectBackend::compile(ir);
+#elif defined(__arm__) || defined(_M_ARM)
+        auto be = arm32::Arm32ObjectBackend::compile(ir);
 #else
         auto be = x64::X64ObjectBackend::compile(ir);
 #endif
@@ -75,6 +78,8 @@ bool AOTModule::compileToExecutable(ObjFunction *root, const std::string &outPat
     {
 #if defined(__aarch64__) || defined(_M_ARM64)
         auto mainBe = arm64::Arm64ObjectBackend::compileMainStub(compiled[0].entrySymbol);
+#elif defined(__arm__) || defined(_M_ARM)
+        auto mainBe = arm32::Arm32ObjectBackend::compileMainStub(compiled[0].entrySymbol);
 #else
         auto mainBe = x64::X64ObjectBackend::compileMainStub(compiled[0].entrySymbol);
 #endif

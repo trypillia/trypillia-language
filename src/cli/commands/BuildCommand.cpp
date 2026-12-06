@@ -108,9 +108,10 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
 
     if (aotMode)
     {
-#if !((defined(__linux__) || defined(__APPLE__) || defined(_WIN32)) && \
-      (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)))
-        std::cerr << "Error: --aot currently only targets x86-64 and ARM64 on Linux, macOS, and Windows. "
+#if !((defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__) || defined(__arm__))) || \
+      (defined(__APPLE__) && (defined(__x86_64__) || defined(__aarch64__))) ||                     \
+      (defined(_WIN32) && (defined(_M_X64) || defined(_M_ARM64))))
+        std::cerr << "Error: --aot currently only targets x86-64, ARM64, and Linux ARM32 (armhf). "
                      "Omit --aot on this platform."
                   << std::endl;
         return 1;
