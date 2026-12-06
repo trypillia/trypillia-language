@@ -71,6 +71,8 @@ struct SectionRodata
     std::vector<std::pair<std::string, uint64_t>> localSymbols; // (name, offset)
 };
 
+using trypillia::aot::Arm32Target;
+using trypillia::aot::kDefaultArm32Target;
 using trypillia::aot::kDefaultTargetArch;
 using trypillia::aot::TargetArch;
 
@@ -79,13 +81,14 @@ class ElfWriter
   public:
     // Build a relocatable object file from a single function.
     static bool write(const std::string &path, const BackendResult &func, const std::vector<Symbol> &extraUndefined,
-                      std::string &err, TargetArch arch = kDefaultTargetArch);
+                      std::string &err, TargetArch arch = kDefaultTargetArch,
+                      Arm32Target armTarget = kDefaultArm32Target);
 
     // Build a relocatable object file containing multiple functions concatenated
     // into .text (16-byte aligned) with shared .rodata, .symtab, and .rela.text.
     static bool write(const std::string &path, const std::vector<BackendResult> &funcs,
                       const std::vector<Symbol> &extraUndefined, std::string &err,
-                      TargetArch arch = kDefaultTargetArch);
+                      TargetArch arch = kDefaultTargetArch, Arm32Target armTarget = kDefaultArm32Target);
 };
 
 } // namespace trypillia::aot::object

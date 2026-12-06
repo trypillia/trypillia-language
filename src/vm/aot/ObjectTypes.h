@@ -25,6 +25,7 @@ enum class RelocKind : uint32_t
     R_AARCH64_CALL26 = 283,
 
     // ARM32 relocations (ELF32 SHT_REL)
+    R_ARM_REL32 = 3,
     R_ARM_CALL = 28,
     R_ARM_MOVW_PREL_NC = 45,
     R_ARM_MOVT_PREL = 46,
@@ -68,6 +69,53 @@ static constexpr TargetArch kDefaultTargetArch = TargetArch::Arm32;
 #else
 static constexpr TargetArch kDefaultTargetArch = TargetArch::X86_64;
 #endif
+
+struct Arm32Target
+{
+    bool hasMovwMovt = true;  // ARMv7+ (MOVW/MOVT) vs ARMv5TE/ARMv6 (literal pools)
+    bool hasVfp = true;       // Hardware VFP (vadd.f64, etc.) vs soft-float (__aeabi_d*)
+    bool hardFloatAbi = true; // AAPCS hard-float (d0..d7) vs soft/softfp (r0..r3/stack)
+    bool bigEndian = false;   // ELFDATA2LSB vs ELFDATA2MSB (armeb)
+    uint8_t cpuArchTag = 10;  // 10=v7, 6=v6, 4=v5TE
+    uint8_t fpArchTag = 4;    // 4=VFPv3-D16, 2=VFPv2, 0=none
+};
+
+static constexpr Arm32Target makeDefaultArm32Target()
+{
+    Arm32Target t{};
+#if defined(__arm__) || defined(_M_ARM)
+#if defined(__ARM_ARCH) && (__ARM_ARCH >= 7 || defined(__ARM_ARCH_6T2__))
+    t.hasMovwMovt = true;
+    t.cpuArchTag = 10;
+#elif defined(__ARM_ARCH) && (__ARM_ARCH >= 6)
+    t.hasMovwMovt = false;
+    t.cpuArchTag = 6;
+#else
+    t.hasMovwMovt = false;
+    t.cpuArchTag = 4;
+#endif
+#if defined(__ARM_FP) && ((__ARM_FP & 8) != 0)
+    t.hasVfp = true;
+    t.fpArchTag = (t.cpuArchTag >= 10) ? 4 : 2;
+#else
+    t.hasVfp = false;
+    t.fpArchTag = 0;
+#endif
+#if defined(__ARM_PCS_VFP)
+    t.hardFloatAbi = true;
+#else
+    t.hardFloatAbi = false;
+#endif
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+    t.bigEndian = true;
+#else
+    t.bigEndian = false;
+#endif
+#endif
+    return t;
+}
+
+static constexpr Arm32Target kDefaultArm32Target = makeDefaultArm32Target();
 
 } // namespace trypillia::aot
 

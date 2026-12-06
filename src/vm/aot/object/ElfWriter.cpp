@@ -15,6 +15,7 @@ namespace trypillia::aot::object
 static constexpr uint8_t ELFCLASS32 = 1;
 static constexpr uint8_t ELFCLASS64 = 2;
 static constexpr uint8_t ELFDATA2LSB = 1;
+static constexpr uint8_t ELFDATA2MSB = 2;
 static constexpr uint8_t EV_CURRENT = 1;
 static constexpr uint8_t ELFOSABI_NONE = 0;
 
@@ -254,20 +255,48 @@ static uint32_t rInfo32(uint32_t symIdx, uint32_t type)
     return (symIdx << 8) | (type & 0xffu);
 }
 
+static void writeU16E(std::ofstream &out, uint16_t v, bool bigEndian)
+{
+    if (bigEndian)
+    {
+        out.put(static_cast<char>((v >> 8) & 0xff));
+        out.put(static_cast<char>(v & 0xff));
+    }
+    else
+    {
+        writeU16(out, v);
+    }
+}
+
+static void writeU32E(std::ofstream &out, uint32_t v, bool bigEndian)
+{
+    if (bigEndian)
+    {
+        out.put(static_cast<char>((v >> 24) & 0xff));
+        out.put(static_cast<char>((v >> 16) & 0xff));
+        out.put(static_cast<char>((v >> 8) & 0xff));
+        out.put(static_cast<char>(v & 0xff));
+    }
+    else
+    {
+        writeU32(out, v);
+    }
+}
+
 static void writeElf32Shdr(std::ofstream &out, uint32_t name, uint32_t type, uint32_t flags, uint32_t addr,
                            uint32_t offset, uint32_t size, uint32_t link, uint32_t info, uint32_t addralign,
-                           uint32_t entsize)
+                           uint32_t entsize, bool bigEndian)
 {
-    writeU32(out, name);
-    writeU32(out, type);
-    writeU32(out, flags);
-    writeU32(out, addr);
-    writeU32(out, offset);
-    writeU32(out, size);
-    writeU32(out, link);
-    writeU32(out, info);
-    writeU32(out, addralign);
-    writeU32(out, entsize);
+    writeU32E(out, name, bigEndian);
+    writeU32E(out, type, bigEndian);
+    writeU32E(out, flags, bigEndian);
+    writeU32E(out, addr, bigEndian);
+    writeU32E(out, offset, bigEndian);
+    writeU32E(out, size, bigEndian);
+    writeU32E(out, link, bigEndian);
+    writeU32E(out, info, bigEndian);
+    writeU32E(out, addralign, bigEndian);
+    writeU32E(out, entsize, bigEndian);
 }
 
 static void writePad8(std::ofstream &out, size_t size)
@@ -284,8 +313,75 @@ static uint32_t alignUp8(uint32_t off)
     return (off + 7u) & ~7u;
 }
 
+static std::vector<uint8_t> buildArmAttributes(const Arm32Target &armTarget)
+{
+    std::vector<uint8_t> attrs;
+    attrs.push_back(5); // Tag_CPU_name
+    const char *cpuName = (armTarget.cpuArchTag >= 10) ? "7-A" : ((armTarget.cpuArchTag == 6) ? "6" : "5TE");
+    for (const char *p = cpuName; *p; ++p)
+        attrs.push_back(static_cast<uint8_t>(*p));
+    attrs.push_back(0);
+
+    attrs.push_back(6); // Tag_CPU_arch
+    attrs.push_back(armTarget.cpuArchTag);
+
+    if (armTarget.cpuArchTag >= 10)
+    {
+        attrs.push_back(7); // Tag_CPU_arch_profile
+        attrs.push_back('A');
+    }
+
+    attrs.push_back(8); // Tag_ARM_ISA_use
+    attrs.push_back(1);
+
+    attrs.push_back(9); // Tag_THUMB_ISA_use
+    attrs.push_back((armTarget.cpuArchTag >= 10) ? 2 : 1);
+
+    if (armTarget.fpArchTag != 0)
+    {
+        attrs.push_back(10); // Tag_FP_arch
+        attrs.push_back(armTarget.fpArchTag);
+    }
+
+    if (armTarget.hardFloatAbi)
+    {
+        attrs.push_back(28); // Tag_ABI_VFP_args
+        attrs.push_back(1);
+    }
+
+    auto pushU32VecE = [&](std::vector<uint8_t> &v, uint32_t val) {
+        if (armTarget.bigEndian)
+        {
+            v.push_back(static_cast<uint8_t>((val >> 24) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 16) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+            v.push_back(static_cast<uint8_t>(val & 0xff));
+        }
+        else
+        {
+            v.push_back(static_cast<uint8_t>(val & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 16) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 24) & 0xff));
+        }
+    };
+
+    uint32_t subsecSize = 1u + 4u + static_cast<uint32_t>(attrs.size());
+    uint32_t secSize = 4u + 6u + subsecSize; // length + "aeabi\0" + Tag_File sub-section
+    std::vector<uint8_t> out;
+    out.reserve(1 + secSize);
+    out.push_back('A');
+    pushU32VecE(out, secSize);
+    static const char vendor[] = "aeabi";
+    out.insert(out.end(), vendor, vendor + 6);
+    out.push_back(1); // Tag_File
+    pushU32VecE(out, subsecSize);
+    out.insert(out.end(), attrs.begin(), attrs.end());
+    return out;
+}
+
 static bool writeElf32Arm(const std::string &path, const std::vector<BackendResult> &funcs,
-                          const std::vector<Symbol> &extraUndefined, std::string &err)
+                          const std::vector<Symbol> &extraUndefined, std::string &err, const Arm32Target &armTarget)
 {
     std::ofstream out(path, std::ios::binary);
     if (!out.is_open())
@@ -293,6 +389,8 @@ static bool writeElf32Arm(const std::string &path, const std::vector<BackendResu
         err = "could not open output: " + path;
         return false;
     }
+
+    const bool be = armTarget.bigEndian;
 
     Strtab shstrtab;
     Strtab strtab;
@@ -331,7 +429,9 @@ static bool writeElf32Arm(const std::string &path, const std::vector<BackendResu
     std::vector<uint8_t> textData;
     std::vector<uint32_t> funcOffsets;
     funcOffsets.reserve(funcs.size());
-    static const uint8_t arm32Nop[4] = {0x00, 0xF0, 0x20, 0xE3};
+    const uint8_t arm32NopLe[4] = {0x00, 0xF0, 0x20, 0xE3};
+    const uint8_t arm32NopBe[4] = {0xE3, 0x20, 0xF0, 0x00};
+    const uint8_t *arm32Nop = be ? arm32NopBe : arm32NopLe;
     for (const auto &fn : funcs)
     {
         if (textData.size() % 16)
@@ -448,46 +548,53 @@ static bool writeElf32Arm(const std::string &path, const std::vector<BackendResu
     // Serialize .symtab and .rel.text explicitly
     std::vector<uint8_t> symtabData;
     symtabData.reserve(symbols.size() * 16);
-    auto pushU32Vec = [](std::vector<uint8_t> &v, uint32_t val) {
-        v.push_back(static_cast<uint8_t>(val & 0xff));
-        v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
-        v.push_back(static_cast<uint8_t>((val >> 16) & 0xff));
-        v.push_back(static_cast<uint8_t>((val >> 24) & 0xff));
+    auto pushU32VecE = [&](std::vector<uint8_t> &v, uint32_t val) {
+        if (be)
+        {
+            v.push_back(static_cast<uint8_t>((val >> 24) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 16) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+            v.push_back(static_cast<uint8_t>(val & 0xff));
+        }
+        else
+        {
+            v.push_back(static_cast<uint8_t>(val & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 16) & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 24) & 0xff));
+        }
     };
-    auto pushU16Vec = [](std::vector<uint8_t> &v, uint16_t val) {
-        v.push_back(static_cast<uint8_t>(val & 0xff));
-        v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+    auto pushU16VecE = [&](std::vector<uint8_t> &v, uint16_t val) {
+        if (be)
+        {
+            v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+            v.push_back(static_cast<uint8_t>(val & 0xff));
+        }
+        else
+        {
+            v.push_back(static_cast<uint8_t>(val & 0xff));
+            v.push_back(static_cast<uint8_t>((val >> 8) & 0xff));
+        }
     };
     for (const auto &s : symbols)
     {
-        pushU32Vec(symtabData, s.st_name);
-        pushU32Vec(symtabData, s.st_value);
-        pushU32Vec(symtabData, s.st_size);
+        pushU32VecE(symtabData, s.st_name);
+        pushU32VecE(symtabData, s.st_value);
+        pushU32VecE(symtabData, s.st_size);
         symtabData.push_back(s.st_info);
         symtabData.push_back(s.st_other);
-        pushU16Vec(symtabData, s.st_shndx);
+        pushU16VecE(symtabData, s.st_shndx);
     }
 
     std::vector<uint8_t> relData;
     relData.reserve(relText.size() * 8);
     for (const auto &r : relText)
     {
-        pushU32Vec(relData, r.r_offset);
-        pushU32Vec(relData, r.r_info);
+        pushU32VecE(relData, r.r_offset);
+        pushU32VecE(relData, r.r_info);
     }
 
-    // ARMv7-A + VFPv3-D16 + hard-float (Tag_ABI_VFP_args = 1) EABI attributes
-    static const uint8_t armAttrs[33] = {
-        0x41, 0x20, 0x00, 0x00, 0x00, 'a', 'e', 'a', 'b', 'i', 0x00,
-        0x01, 0x16, 0x00, 0x00, 0x00,
-        0x05, '7', '-', 'A', 0x00,
-        0x06, 0x0a,
-        0x07, 0x41,
-        0x08, 0x01,
-        0x09, 0x02,
-        0x0a, 0x04,
-        0x1c, 0x01,
-    };
+    std::vector<uint8_t> armAttrs = buildArmAttributes(armTarget);
 
     // Layout section offsets (aligned to 8 bytes; 52-byte header padded to 56)
     uint32_t off = alignUp8(52u);
@@ -504,25 +611,26 @@ static bool writeElf32Arm(const std::string &path, const std::vector<BackendResu
     uint32_t off_shstrtab = off;
     off = alignUp8(off + static_cast<uint32_t>(shstrtab.bytes.size()));
     uint32_t off_armattrs = off;
-    off = alignUp8(off + static_cast<uint32_t>(sizeof(armAttrs)));
+    off = alignUp8(off + static_cast<uint32_t>(armAttrs.size()));
     uint32_t off_shdrs = off;
 
     // Write 52-byte ELF32 header + 4-byte alignment padding
-    const uint8_t e_ident[16] = {0x7f, 'E', 'L', 'F', ELFCLASS32, ELFDATA2LSB, EV_CURRENT, ELFOSABI_NONE};
+    const uint8_t e_ident[16] = {0x7f, 'E', 'L', 'F', ELFCLASS32, be ? ELFDATA2MSB : ELFDATA2LSB, EV_CURRENT,
+                                 ELFOSABI_NONE};
     writeBytes(out, e_ident, 16);
-    writeU16(out, ET_REL);
-    writeU16(out, EM_ARM);
-    writeU32(out, EV);
-    writeU32(out, 0);               // e_entry
-    writeU32(out, 0);               // e_phoff
-    writeU32(out, off_shdrs);       // e_shoff
-    writeU32(out, EF_ARM_EABI_VER5);// e_flags
-    writeU16(out, 52);              // e_ehsize
-    writeU16(out, 0);               // e_phentsize
-    writeU16(out, 0);               // e_phnum
-    writeU16(out, 40);              // e_shentsize
-    writeU16(out, total_sections);  // e_shnum
-    writeU16(out, idx_shstrtab);    // e_shstrndx
+    writeU16E(out, ET_REL, be);
+    writeU16E(out, EM_ARM, be);
+    writeU32E(out, EV, be);
+    writeU32E(out, 0, be);                // e_entry
+    writeU32E(out, 0, be);                // e_phoff
+    writeU32E(out, off_shdrs, be);        // e_shoff
+    writeU32E(out, EF_ARM_EABI_VER5, be); // e_flags
+    writeU16E(out, 52, be);               // e_ehsize
+    writeU16E(out, 0, be);                // e_phentsize
+    writeU16E(out, 0, be);                // e_phnum
+    writeU16E(out, 40, be);               // e_shentsize
+    writeU16E(out, total_sections, be);   // e_shnum
+    writeU16E(out, idx_shstrtab, be);     // e_shstrndx
     writePad8(out, 52);
 
     // Write sections
@@ -538,8 +646,8 @@ static bool writeElf32Arm(const std::string &path, const std::vector<BackendResu
     writePad8(out, strtab.bytes.size());
     out.write(reinterpret_cast<const char *>(shstrtab.bytes.data()), shstrtab.bytes.size());
     writePad8(out, shstrtab.bytes.size());
-    out.write(reinterpret_cast<const char *>(armAttrs), sizeof(armAttrs));
-    writePad8(out, sizeof(armAttrs));
+    out.write(reinterpret_cast<const char *>(armAttrs.data()), armAttrs.size());
+    writePad8(out, armAttrs.size());
 
     uint32_t firstGlobal = 0;
     for (const auto &sym : symbols)
@@ -551,35 +659,36 @@ static bool writeElf32Arm(const std::string &path, const std::vector<BackendResu
     }
 
     // Write 9 ELF32 section headers (40 bytes each)
-    writeElf32Shdr(out, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0);
+    writeElf32Shdr(out, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0, be);
     writeElf32Shdr(out, sh_text, SHT_PROGBITS, static_cast<uint32_t>(SHF_ALLOC | SHF_EXECINSTR), 0, off_text,
-                   static_cast<uint32_t>(textData.size()), 0, 0, 16, 0);
+                   static_cast<uint32_t>(textData.size()), 0, 0, 16, 0, be);
     writeElf32Shdr(out, sh_rel, SHT_REL, 0, 0, off_rel, static_cast<uint32_t>(relData.size()), idx_symtab, idx_text,
-                   4, 8);
+                   4, 8, be);
     writeElf32Shdr(out, sh_rodata, SHT_PROGBITS, static_cast<uint32_t>(SHF_ALLOC), 0, off_rodata,
-                   static_cast<uint32_t>(rodataData.size()), 0, 0, 8, 0);
+                   static_cast<uint32_t>(rodataData.size()), 0, 0, 8, 0, be);
     writeElf32Shdr(out, sh_symtab, SHT_SYMTAB, 0, 0, off_symtab, static_cast<uint32_t>(symtabData.size()), idx_strtab,
-                   firstGlobal, 4, 16);
+                   firstGlobal, 4, 16, be);
     writeElf32Shdr(out, sh_strtab, SHT_STRTAB, 0, 0, off_strtab, static_cast<uint32_t>(strtab.bytes.size()), 0, 0, 1,
-                   0);
+                   0, be);
     writeElf32Shdr(out, sh_shstrtab, SHT_STRTAB, 0, 0, off_shstrtab, static_cast<uint32_t>(shstrtab.bytes.size()), 0,
-                   0, 1, 0);
-    writeElf32Shdr(out, sh_gnustack, SHT_PROGBITS, 0, 0, off_shdrs, 0, 0, 0, 1, 0);
+                   0, 1, 0, be);
+    writeElf32Shdr(out, sh_gnustack, SHT_PROGBITS, 0, 0, off_shdrs, 0, 0, 0, 1, 0, be);
     writeElf32Shdr(out, sh_armattrs, SHT_ARM_ATTRIBUTES, 0, 0, off_armattrs,
-                   static_cast<uint32_t>(sizeof(armAttrs)), 0, 0, 1, 0);
+                   static_cast<uint32_t>(armAttrs.size()), 0, 0, 1, 0, be);
 
     out.close();
     return true;
 }
 
 bool ElfWriter::write(const std::string &path, const BackendResult &func, const std::vector<Symbol> &extraUndefined,
-                      std::string &err, TargetArch arch)
+                      std::string &err, TargetArch arch, Arm32Target armTarget)
 {
-    return write(path, std::vector<BackendResult>{func}, extraUndefined, err, arch);
+    return write(path, std::vector<BackendResult>{func}, extraUndefined, err, arch, armTarget);
 }
 
 bool ElfWriter::write(const std::string &path, const std::vector<BackendResult> &funcs,
-                      const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch)
+                      const std::vector<Symbol> &extraUndefined, std::string &err, TargetArch arch,
+                      Arm32Target armTarget)
 {
     if (funcs.empty())
     {
@@ -589,7 +698,7 @@ bool ElfWriter::write(const std::string &path, const std::vector<BackendResult> 
 
     if (arch == TargetArch::Arm32)
     {
-        return writeElf32Arm(path, funcs, extraUndefined, err);
+        return writeElf32Arm(path, funcs, extraUndefined, err, armTarget);
     }
 
     std::ofstream out(path, std::ios::binary);
