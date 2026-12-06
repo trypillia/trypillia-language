@@ -5,6 +5,10 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#if defined(ESP_PLATFORM) && __has_include(<mbedtls/sha1.h>)
+#include <mbedtls/sha1.h>
+#define TRYPILLIA_CRYPTO_ESP_MBEDTLS 1
+#endif
 
 #include "../StdLib.h"
 
@@ -40,6 +44,14 @@ static std::string base64_encode(const std::string &in)
 }
 
 // --- SHA-1 Implementation ---
+#ifdef TRYPILLIA_CRYPTO_ESP_MBEDTLS
+static std::string sha1_raw(const std::string &input)
+{
+    unsigned char digest[20] = {0};
+    mbedtls_sha1(reinterpret_cast<const unsigned char *>(input.data()), input.size(), digest);
+    return std::string(reinterpret_cast<const char *>(digest), sizeof(digest));
+}
+#else
 static uint32_t left_rotate(uint32_t value, size_t count)
 {
     return (value << count) ^ (value >> (32 - count));
@@ -130,6 +142,7 @@ static std::string sha1_raw(const std::string &input)
     }
     return result;
 }
+#endif // !TRYPILLIA_CRYPTO_ESP_MBEDTLS
 
 static VMValue cryptoSha1(int argCount, VMValue *args)
 {

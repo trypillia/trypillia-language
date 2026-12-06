@@ -1,5 +1,190 @@
 #include "FS.h"
 
+#ifdef TRYPILLIA_EMBEDDED
+
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <string>
+
+#include "../StdLib.h"
+
+namespace StdLib
+{
+namespace FS
+{
+
+struct FileData
+{
+    FILE *fp = nullptr;
+};
+
+static void freeFile(void *nativeData)
+{
+    auto *data = static_cast<FileData *>(nativeData);
+    if (data)
+    {
+        if (data->fp)
+        {
+            std::fclose(data->fp);
+            data->fp = nullptr;
+        }
+        delete data;
+    }
+}
+
+static VMValue fileOpen(int argCount, VMValue *args)
+{
+    if (argCount < 1 || argCount > 2 || !args[0].isString())
+        return nullptr;
+
+    std::string path = args[0].asString()->flatten();
+    std::string mode = "r";
+    if (argCount == 2 && args[1].isString())
+    {
+        mode = args[1].asString()->flatten();
+    }
+
+    const char *cMode = "rb";
+    if (mode == "w")
+        cMode = "wb";
+    else if (mode == "a")
+        cMode = "ab";
+    else if (mode == "rw")
+        cMode = "r+b";
+
+    FILE *fp = std::fopen(path.c_str(), cMode);
+    if (!fp)
+    {
+        return makeResultErr(currentVM, "Failed to open file: " + path);
+    }
+
+    auto *data = new FileData{fp};
+    auto fileClass = currentVM->globals["File"].asClass();
+    auto instance = new ObjInstance(fileClass);
+    instance->nativeData = data;
+    instance->freeFn = freeFile;
+
+    return makeResultOk(currentVM, instance);
+}
+
+static VMValue fileRead(int argCount, VMValue *args)
+{
+    if (argCount != 0)
+        return nullptr;
+
+    VMValue receiver = args[-1];
+    if (!receiver.isInstance())
+        return nullptr;
+
+    auto instance = receiver.asInstance();
+    auto *data = static_cast<FileData *>(instance->nativeData);
+    if (!data || !data->fp)
+        return makeResultErr(currentVM, "File is not open");
+
+    std::string content;
+    std::string chunk(1024, '\0');
+    size_t n = 0;
+    while ((n = std::fread(&chunk[0], 1, chunk.size(), data->fp)) > 0)
+    {
+        content.append(chunk.data(), n);
+    }
+    return makeResultOk(currentVM, content);
+}
+
+static VMValue fileWrite(int argCount, VMValue *args)
+{
+    if (argCount != 1 || !args[0].isString())
+        return false;
+
+    VMValue receiver = args[-1];
+    if (!receiver.isInstance())
+        return false;
+
+    auto instance = receiver.asInstance();
+    auto *data = static_cast<FileData *>(instance->nativeData);
+    if (!data || !data->fp)
+        return makeResultErr(currentVM, "File is not open");
+
+    std::string content = args[0].asString()->flatten();
+    size_t written = std::fwrite(content.data(), 1, content.size(), data->fp);
+    std::fflush(data->fp);
+    return makeResultOk(currentVM, written == content.size());
+}
+
+static VMValue fileClose(int argCount, VMValue *args)
+{
+    if (argCount != 0)
+        return false;
+
+    VMValue receiver = args[-1];
+    if (!receiver.isInstance())
+        return false;
+
+    auto instance = receiver.asInstance();
+    auto *data = static_cast<FileData *>(instance->nativeData);
+    if (data)
+    {
+        if (data->fp)
+        {
+            std::fclose(data->fp);
+            data->fp = nullptr;
+        }
+        delete data;
+        instance->nativeData = nullptr;
+    }
+    return makeResultOk(currentVM, true);
+}
+
+static VMValue fileExists(int argCount, VMValue *args)
+{
+    if (argCount != 1 || !args[0].isString())
+        return false;
+    std::string path = args[0].asString()->flatten();
+    struct stat st = {};
+    return stat(path.c_str(), &st) == 0;
+}
+
+static VMValue fileRemove(int argCount, VMValue *args)
+{
+    if (argCount != 1 || !args[0].isString())
+        return false;
+    std::string path = args[0].asString()->flatten();
+    struct stat st = {};
+    if (stat(path.c_str(), &st) != 0)
+        return false;
+    return std::remove(path.c_str()) == 0;
+}
+
+void registerAll(VM *vm)
+{
+    currentVM = vm;
+    auto fileClass = new ObjClass("File");
+    fileClass->statics["open"] = new ObjNative("open", -1, fileOpen);
+    fileClass->statics["exists"] = new ObjNative("exists", 1, fileExists);
+    fileClass->statics["remove"] = new ObjNative("remove", 1, fileRemove);
+
+    fileClass->methods["read"] = new ObjNative("read", 0, fileRead);
+    fileClass->methods["write"] = new ObjNative("write", 1, fileWrite);
+    fileClass->methods["close"] = new ObjNative("close", 0, fileClose);
+
+    vm->globals["File"] = fileClass;
+}
+
+void registerSymbols(SymbolTable *scope)
+{
+    Symbol sym;
+    sym.name = "File";
+    sym.type = "class";
+    sym.isConst = true;
+    scope->define(sym);
+}
+
+} // namespace FS
+} // namespace StdLib
+
+#else // !TRYPILLIA_EMBEDDED
+
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -157,3 +342,4 @@ void registerSymbols(SymbolTable *scope)
 
 } // namespace FS
 } // namespace StdLib
+#endif // !TRYPILLIA_EMBEDDED

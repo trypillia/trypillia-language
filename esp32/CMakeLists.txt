@@ -20,6 +20,8 @@ idf_component_register(
         "../src/vm/jit/JITCompiler.cpp"
         "../src/native/StdLib.cpp"
         "../src/native/core/Core.cpp"
+        "../src/native/crypto/Crypto.cpp"
+        "../src/native/fs/FS.cpp"
         "../src/native/json/Json.cpp"
         "../src/native/list/List.cpp"
         "../src/native/map/Map.cpp"

@@ -1,4 +1,6 @@
 #include "core/Core.h"
+#include "crypto/Crypto.h"
+#include "fs/FS.h"
 #include "json/Json.h"
 #include "list/List.h"
 #include "map/Map.h"
@@ -12,9 +14,7 @@
 #include "regex/Regex.h"
 #endif
 #ifndef TRYPILLIA_EMBEDDED
-#include "crypto/Crypto.h"
 #include "ffi/FFI.h"
-#include "fs/FS.h"
 #include "net/WebSocket.h"
 #include "os/OS.h"
 #include "terminal/Terminal.h"
@@ -28,6 +28,8 @@ void registerAll(VM *vm)
 {
     Core::registerAll(vm);
     Math::registerAll(vm);
+    CryptoModule::registerAll(vm);
+    FS::registerAll(vm);
     Net::registerAll(vm);
     Json::registerAll(vm);
     StringModule::registerAll(vm);
@@ -40,11 +42,9 @@ void registerAll(VM *vm)
     RegexModule::registerAll(vm);
 #endif
 #ifndef TRYPILLIA_EMBEDDED
-    FS::registerAll(vm);
     OSModule::registerAll(vm);
     TerminalModule::registerAll(vm);
     WorkerModule::registerAll(vm);
-    CryptoModule::registerAll(vm);
     WebSocketModule::registerAll(vm);
     Test::registerAll(vm);
     FFIModule::registerAll(vm);
@@ -55,6 +55,8 @@ void registerSymbols(SymbolTable *scope)
 {
     Core::registerSymbols(scope);
     Math::registerSymbols(scope);
+    CryptoModule::registerSymbols(scope);
+    FS::registerSymbols(scope);
     Net::registerSymbols(scope);
     Json::registerSymbols(scope);
     StringModule::registerSymbols(scope);
@@ -67,11 +69,9 @@ void registerSymbols(SymbolTable *scope)
     RegexModule::registerSymbols(scope);
 #endif
 #ifndef TRYPILLIA_EMBEDDED
-    FS::registerSymbols(scope);
     OSModule::registerSymbols(scope);
     TerminalModule::registerSymbols(scope);
     WorkerModule::registerSymbols(scope);
-    CryptoModule::registerSymbols(scope);
     WebSocketModule::registerSymbols(scope);
     Test::registerSymbols(scope);
     FFIModule::registerSymbols(scope);
