@@ -180,8 +180,10 @@ static void freeFunctionData(void *p)
 // --------------------------------------------------------------------
 
 union RawSlot {
+    int32_t i32;
     int64_t i;
     double d;
+    const void *p;
 };
 
 static VMValue wrapPointerResult(void *ptr)
@@ -201,6 +203,13 @@ static bool marshalArg(const VMValue &val, FFIType type, std::deque<std::string>
     switch (type)
     {
     case FFIType::Int32:
+        if (!val.isNumber())
+        {
+            err = "expected a number";
+            return false;
+        }
+        out.i32 = static_cast<int32_t>(val.asNumber());
+        return true;
     case FFIType::Int64:
         if (!val.isNumber())
         {
@@ -220,7 +229,7 @@ static bool marshalArg(const VMValue &val, FFIType type, std::deque<std::string>
     case FFIType::String:
         if (val.isNil())
         {
-            out.i = 0;
+            out.p = nullptr;
             return true;
         }
         if (!val.isString())
@@ -231,22 +240,22 @@ static bool marshalArg(const VMValue &val, FFIType type, std::deque<std::string>
         // Kept alive in stringStorage (a deque, so pointers stay stable)
         // for the duration of the native call.
         stringStorage.push_back(val.asString()->flatten());
-        out.i = reinterpret_cast<int64_t>(stringStorage.back().c_str());
+        out.p = stringStorage.back().c_str();
         return true;
     case FFIType::Pointer:
         if (val.isNil())
         {
-            out.i = 0;
+            out.p = nullptr;
             return true;
         }
         if (val.isNumber())
         {
-            out.i = static_cast<int64_t>(val.asNumber());
+            out.p = reinterpret_cast<const void *>(static_cast<uintptr_t>(static_cast<uint64_t>(val.asNumber())));
             return true;
         }
         if (val.isInstance() && val.asInstance()->klass->name == "FFIPointer")
         {
-            out.i = reinterpret_cast<int64_t>(val.asInstance()->nativeData);
+            out.p = val.asInstance()->nativeData;
             return true;
         }
         err = "expected a pointer, number, or nil";
