@@ -294,6 +294,92 @@ static void runNetTests()
     trypillia_vm_destroy(vm);
 }
 
+static void runWebSocketTests()
+{
+    uint16_t wsPort = 0;
+    int probe = bindLoopbackEphemeral(&wsPort);
+    close(probe);
+
+    struct WsClientState
+    {
+        std::thread thread;
+        std::string echoReply;
+    } state;
+
+    auto triggerWsClient = [](trypillia_vm_t *, int argc, const trypillia_val_t *argv, void *userData) -> trypillia_val_t {
+        assert(argc == 1 && argv[0].type == TRYPILLIA_VAL_NUMBER);
+        int port = static_cast<int>(argv[0].as.number);
+        auto *st = static_cast<WsClientState *>(userData);
+        st->thread = std::thread([port, st]() {
+            int cfd = socket(AF_INET, SOCK_STREAM, 0);
+            assert(cfd >= 0);
+            struct sockaddr_in addr = {};
+            addr.sin_family = AF_INET;
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            addr.sin_port = htons(static_cast<uint16_t>(port));
+            assert(connect(cfd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+
+            const char *upgrade =
+                "GET /ws HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n";
+            assert(send(cfd, upgrade, std::strlen(upgrade), 0) == static_cast<ssize_t>(std::strlen(upgrade)));
+
+            std::string hs;
+            char hbuf[512];
+            while (hs.find("\r\n\r\n") == std::string::npos)
+            {
+                ssize_t n = recv(cfd, hbuf, sizeof(hbuf), 0);
+                assert(n > 0);
+                hs.append(hbuf, static_cast<size_t>(n));
+            }
+            assert(hs.find("101 Switching Protocols") != std::string::npos);
+            assert(hs.find("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != std::string::npos);
+
+            // Send masked RFC 6455 text frame: "esp32-ws" (8 bytes)
+            const char *msg = "esp32-ws";
+            const uint8_t mask[4] = {0x12, 0x34, 0x56, 0x78};
+            uint8_t frame[2 + 4 + 8] = {0x81, static_cast<uint8_t>(0x80 | 8), mask[0], mask[1], mask[2], mask[3]};
+            for (int i = 0; i < 8; ++i)
+                frame[6 + i] = static_cast<uint8_t>(msg[i]) ^ mask[i % 4];
+            assert(send(cfd, frame, sizeof(frame), 0) == static_cast<ssize_t>(sizeof(frame)));
+
+            uint8_t hdr[2] = {0, 0};
+            assert(recv(cfd, hdr, 2, MSG_WAITALL) == 2);
+            assert((hdr[0] & 0x0F) == 0x1 && (hdr[1] & 0x80) == 0);
+            size_t plen = hdr[1] & 0x7F;
+            std::string reply(plen, '\0');
+            assert(recv(cfd, &reply[0], plen, MSG_WAITALL) == static_cast<ssize_t>(plen));
+            st->echoReply = reply;
+            close(cfd);
+        });
+        return trypillia_val_bool(1);
+    };
+
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+    std::vector<std::string> printed;
+    trypillia_set_print_callback(vm, testPrintCallback, &printed);
+    assert(trypillia_register_native(vm, "trigger_ws", 1, +triggerWsClient, &state) == TRYPILLIA_OK);
+
+    std::string wsScript =
+        "let srv = WebSocketServer.create(" + std::to_string(wsPort) + ").unwrap();\n"
+        "trigger_ws(" + std::to_string(wsPort) + ");\n"
+        "let ws = srv.accept().unwrap();\n"
+        "let msg = ws.recv().unwrap();\n"
+        "ws.send(\"echo:\" + msg);\n"
+        "ws.close();\n"
+        "print(\"ws_srv\", msg);\n";
+    assert(trypillia_eval(vm, wsScript.c_str(), "ws_loopback.try") == TRYPILLIA_OK);
+    state.thread.join();
+    assert(printed.size() == 1 && printed[0] == "ws_srv esp32-ws");
+    assert(state.echoReply == "echo:esp32-ws");
+    trypillia_vm_destroy(vm);
+}
+
 int main()
 {
     // 1. Core language features: closures, recursion, classes, lists, maps, Math, JSON, String, Random, Promise
@@ -448,6 +534,8 @@ int main()
         assert(out[1] == "fs true hello vfs true true true false");
         trypillia_vm_destroy(cfVm);
     }
+
+    runWebSocketTests();
 
     std::printf("embedded_api_test passed!\n");
     return 0;

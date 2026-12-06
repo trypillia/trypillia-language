@@ -27,6 +27,7 @@ idf_component_register(
         "../src/native/map/Map.cpp"
         "../src/native/math/Math.cpp"
         "../src/native/net/Net.cpp"
+        "../src/native/net/WebSocket.cpp"
         "../src/native/promise/Promise.cpp"
         "../src/native/random/Random.cpp"
         "../src/native/string/String.cpp"
