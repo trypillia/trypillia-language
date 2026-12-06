@@ -86,6 +86,24 @@ add_library(trypillia_core STATIC ${CORE_SOURCES} ${sljit_SOURCE_DIR}/sljit_src/
 target_include_directories(trypillia_core PUBLIC include ${sljit_SOURCE_DIR}/sljit_src)
 target_link_libraries(trypillia_core PUBLIC mbedtls mbedx509 mbedcrypto)
 
+include(CheckCSourceCompiles)
+check_c_source_compiles("
+#if !(defined(__arm__) && !defined(__ARM_PCS_VFP) && !defined(__SOFTFP__))
+#error not_gcc_arm32_softfp
+#endif
+int main(void) { return 0; }
+" TRYPILLIA_ARM32_NEEDS_SOFTFP_DEF)
+if(TRYPILLIA_ARM32_NEEDS_SOFTFP_DEF)
+    target_compile_definitions(trypillia_core PRIVATE __SOFTFP__=1)
+endif()
+
+check_c_source_compiles("
+#if defined(__arm__) && !(defined(__ARM_FP) && ((__ARM_FP & 8) != 0))
+#error no_fpu
+#endif
+int main(void) { return 0; }
+" TRYPILLIA_HAS_JIT_FPU)
+
 option(TRYPILLIA_ENABLE_FFI "Enable native FFI module (requires libffi)" ON)
 
 if(TRYPILLIA_ENABLE_FFI)
@@ -174,12 +192,14 @@ enable_testing()
 if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64|ARM64|arm|armv7l|armv7")
     add_test(NAME trypillia_unit COMMAND trypillia-test tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    add_test(NAME trypillia_jit_returned_closure
-        COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jit_closure.try)
-    set_tests_properties(trypillia_jit_returned_closure PROPERTIES
-        ENVIRONMENT "TRYPILLIA_TRACE_JIT=1"
-        PASS_REGULAR_EXPRESSION "JIT compiled makeAdder at call"
-        FAIL_REGULAR_EXPRESSION "closure mismatch;JIT ABORTED;Error:;Panic:")
+    if(TRYPILLIA_HAS_JIT_FPU)
+        add_test(NAME trypillia_jit_returned_closure
+            COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jit_closure.try)
+        set_tests_properties(trypillia_jit_returned_closure PROPERTIES
+            ENVIRONMENT "TRYPILLIA_TRACE_JIT=1"
+            PASS_REGULAR_EXPRESSION "JIT compiled makeAdder at call"
+            FAIL_REGULAR_EXPRESSION "closure mismatch;JIT ABORTED;Error:;Panic:")
+    endif()
     add_test(NAME trypillia_aot_differential
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/run_aot_tests.sh
                 $<TARGET_FILE:trypillia> $<TARGET_FILE:trypillia_rt>)
