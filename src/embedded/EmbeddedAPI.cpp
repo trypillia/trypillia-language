@@ -1,0 +1,313 @@
+#include "trypillia_embedded.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../src/frontend/ast/AST.h"
+#include "../src/frontend/ast/ASTOptimizer.h"
+#include "../src/frontend/lexer/Lexer.h"
+#include "../src/frontend/parser/Parser.h"
+#include "../src/frontend/semantic/SemanticAnalyzer.h"
+#include "../src/native/core/Core.h"
+#include "../src/utils/ErrorHandling.h"
+#include "../src/vm/compiler/BytecodeCompiler.h"
+#include "../src/vm/core/VM.h"
+#include "../src/vm/memory/GC.h"
+#include "../src/vm/serializer/Serializer.h"
+
+namespace
+{
+struct NativeBinding
+{
+    trypillia_vm_t *owner = nullptr;
+    trypillia_native_fn fn = nullptr;
+    void *userData = nullptr;
+};
+} // namespace
+
+struct trypillia_vm
+{
+    VM vm;
+    std::string lastError;
+    std::vector<std::unique_ptr<NativeBinding>> bindings;
+};
+
+namespace
+{
+VMValue cValToVMValue(const trypillia_val_t &val)
+{
+    switch (val.type)
+    {
+    case TRYPILLIA_VAL_BOOL:
+        return VMValue(val.as.boolean != 0);
+    case TRYPILLIA_VAL_NUMBER:
+        return VMValue(val.as.number);
+    case TRYPILLIA_VAL_STRING:
+        return val.as.string ? VMValue(std::string(val.as.string)) : VMValue(std::string(""));
+    case TRYPILLIA_VAL_NIL:
+    default:
+        return VMValue(nullptr);
+    }
+}
+
+VMValue nativeTrampoline(int argCount, VMValue *args)
+{
+    if (!args || !args[-1].isNative())
+        return nullptr;
+
+    ObjNative *nativeObj = args[-1].asNative();
+    auto *binding = static_cast<NativeBinding *>(nativeObj->userData);
+    if (!binding || !binding->fn)
+        return nullptr;
+
+    std::vector<std::string> ownedStrings;
+    std::vector<trypillia_val_t> cArgs(static_cast<size_t>(argCount > 0 ? argCount : 0));
+
+    for (int i = 0; i < argCount; ++i)
+    {
+        if (args[i].isString())
+        {
+            ownedStrings.push_back(args[i].asString()->flatten());
+        }
+    }
+
+    size_t strIdx = 0;
+    for (int i = 0; i < argCount; ++i)
+    {
+        const VMValue &arg = args[i];
+        if (arg.isBool())
+        {
+            cArgs[i] = trypillia_val_bool(arg.asBool() ? 1 : 0);
+        }
+        else if (arg.isNumber())
+        {
+            cArgs[i] = trypillia_val_number(arg.asNumber());
+        }
+        else if (arg.isString())
+        {
+            cArgs[i] = trypillia_val_string(ownedStrings[strIdx++].c_str());
+        }
+        else
+        {
+            cArgs[i] = trypillia_val_nil();
+        }
+    }
+
+    trypillia_val_t ret = binding->fn(binding->owner, argCount, argCount > 0 ? cArgs.data() : nullptr, binding->userData);
+    return cValToVMValue(ret);
+}
+
+ObjFunction *compileSource(trypillia_vm_t *vm, const char *source, const char *filename)
+{
+    currentVM = &vm->vm;
+    vm->lastError.clear();
+    ErrorHandling::clearErrors();
+
+    std::string src(source);
+    Lexer lexer(src);
+    Parser parser(lexer);
+    ASTNode *ast = parser.parse();
+    if (!ast)
+    {
+        const auto &errs = ErrorHandling::getErrors();
+        vm->lastError = errs.empty() ? "Parse error." : errs.front();
+        return nullptr;
+    }
+
+    ASTOptimizer::optimize(ast);
+
+    SemanticAnalyzer semanticAnalyzer;
+    semanticAnalyzer.currentFilename = filename ? filename : "<embedded>";
+    for (const auto &kv : vm->vm.globals)
+    {
+        semanticAnalyzer.extraGlobals.push_back(kv.first);
+    }
+    SymbolTable *globals = semanticAnalyzer.analyze(ast);
+
+    if (!ErrorHandling::getErrors().empty())
+    {
+        vm->lastError = ErrorHandling::getErrors().front();
+        delete globals;
+        delete ast;
+        return nullptr;
+    }
+
+    Compiler compiler;
+    compiler.currentFilename = semanticAnalyzer.currentFilename;
+    ObjFunction *function = compiler.compile(ast, globals);
+
+    delete globals;
+    delete ast;
+
+    if (!ErrorHandling::getErrors().empty())
+    {
+        vm->lastError = ErrorHandling::getErrors().front();
+        return nullptr;
+    }
+    if (!function)
+    {
+        vm->lastError = "Compilation failed.";
+        return nullptr;
+    }
+
+    return function;
+}
+} // namespace
+
+extern "C" {
+
+trypillia_vm_t *trypillia_vm_create(void)
+{
+    auto *handle = new trypillia_vm();
+    currentVM = &handle->vm;
+    return handle;
+}
+
+void trypillia_vm_destroy(trypillia_vm_t *vm)
+{
+    if (!vm)
+        return;
+    StdLib::Core::setPrintCallback(nullptr, nullptr);
+    delete vm;
+}
+
+void trypillia_set_print_callback(trypillia_vm_t *vm, trypillia_print_fn cb, void *user_data)
+{
+    (void)vm;
+    StdLib::Core::setPrintCallback(cb, user_data);
+}
+
+trypillia_status_t trypillia_register_native(trypillia_vm_t *vm, const char *name, int arity, trypillia_native_fn fn,
+                                             void *user_data)
+{
+    if (!vm || !name || !name[0] || !fn)
+        return TRYPILLIA_ERR_INVALID_ARG;
+
+    currentVM = &vm->vm;
+    auto binding = std::make_unique<NativeBinding>();
+    binding->owner = vm;
+    binding->fn = fn;
+    binding->userData = user_data;
+
+    NativeBinding *rawBinding = binding.get();
+    vm->bindings.push_back(std::move(binding));
+
+    vm->vm.globals[name] = new ObjNative(name, arity, nativeTrampoline, rawBinding);
+    return TRYPILLIA_OK;
+}
+
+trypillia_status_t trypillia_eval(trypillia_vm_t *vm, const char *source, const char *filename)
+{
+    if (!vm || !source)
+        return TRYPILLIA_ERR_INVALID_ARG;
+
+    ObjFunction *function = compileSource(vm, source, filename);
+    if (!function)
+        return TRYPILLIA_ERR_COMPILE;
+
+    currentVM = &vm->vm;
+    InterpretResult res = vm->vm.interpret(function);
+    if (res == InterpretResult::INTERPRET_COMPILE_ERROR)
+    {
+        if (vm->lastError.empty())
+            vm->lastError = "Compile error.";
+        return TRYPILLIA_ERR_COMPILE;
+    }
+    if (res == InterpretResult::INTERPRET_RUNTIME_ERROR)
+    {
+        if (vm->lastError.empty())
+            vm->lastError = "Runtime error.";
+        return TRYPILLIA_ERR_RUNTIME;
+    }
+
+    return TRYPILLIA_OK;
+}
+
+trypillia_status_t trypillia_compile_to_bytecode(trypillia_vm_t *vm, const char *source, const char *filename,
+                                                 uint8_t **out_data, size_t *out_size)
+{
+    if (!vm || !source || !out_data || !out_size)
+        return TRYPILLIA_ERR_INVALID_ARG;
+
+    *out_data = nullptr;
+    *out_size = 0;
+
+    ObjFunction *function = compileSource(vm, source, filename);
+    if (!function)
+        return TRYPILLIA_ERR_COMPILE;
+
+    std::vector<uint8_t> buffer;
+    if (!Serializer::serializeToBuffer(function, buffer) || buffer.empty())
+    {
+        vm->lastError = "Failed to serialize bytecode.";
+        return TRYPILLIA_ERR_BYTECODE;
+    }
+
+    uint8_t *raw = static_cast<uint8_t *>(std::malloc(buffer.size()));
+    if (!raw)
+    {
+        vm->lastError = "Out of memory allocating bytecode buffer.";
+        return TRYPILLIA_ERR_BYTECODE;
+    }
+    std::memcpy(raw, buffer.data(), buffer.size());
+    *out_data = raw;
+    *out_size = buffer.size();
+    return TRYPILLIA_OK;
+}
+
+void trypillia_free_bytecode(uint8_t *data)
+{
+    std::free(data);
+}
+
+trypillia_status_t trypillia_exec_bytecode(trypillia_vm_t *vm, const uint8_t *data, size_t size)
+{
+    if (!vm || !data || size == 0)
+        return TRYPILLIA_ERR_INVALID_ARG;
+
+    currentVM = &vm->vm;
+    vm->lastError.clear();
+
+    ObjFunction *function = Serializer::deserializeFromBuffer(data, size);
+    if (!function)
+    {
+        vm->lastError = "Invalid or corrupt bytecode buffer.";
+        return TRYPILLIA_ERR_BYTECODE;
+    }
+
+    InterpretResult res = vm->vm.interpret(function);
+    if (res == InterpretResult::INTERPRET_RUNTIME_ERROR)
+    {
+        vm->lastError = "Runtime error.";
+        return TRYPILLIA_ERR_RUNTIME;
+    }
+
+    return TRYPILLIA_OK;
+}
+
+const char *trypillia_last_error(const trypillia_vm_t *vm)
+{
+    if (!vm)
+        return "";
+    return vm->lastError.c_str();
+}
+
+void trypillia_gc_collect(trypillia_vm_t *vm)
+{
+    if (!vm)
+        return;
+    currentVM = &vm->vm;
+    GC::collect(&vm->vm);
+}
+
+size_t trypillia_bytes_allocated(const trypillia_vm_t *vm)
+{
+    if (!vm)
+        return 0;
+    return vm->vm.bytesAllocated;
+}
+
+} // extern "C"
