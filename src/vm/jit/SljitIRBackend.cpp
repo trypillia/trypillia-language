@@ -82,7 +82,8 @@ static bool canCloseCaptures(const IRFunction &ir, size_t creation)
 
 JitFunc SljitIRBackend::compile(const IRFunction &ir)
 {
-#if INTPTR_MAX != INT64_MAX
+#if !(defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE) && \
+    !(defined(SLJIT_32BIT_ARCHITECTURE) && SLJIT_32BIT_ARCHITECTURE && defined(SLJIT_LITTLE_ENDIAN) && SLJIT_LITTLE_ENDIAN)
     (void)ir;
     return nullptr;
 #else
@@ -117,11 +118,17 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
             pendingJumps[labelId].push_back(j);
     };
 
-    // Jump to `j` (or deopt) if raw 64-bit NaN-boxed value in `reg` is NOT a number.
+    // Jump to `outJump` if raw 64-bit NaN-boxed value in `slot` is NOT a number.
     auto emitJumpIfNotNumber = [&](int slot, struct sljit_jump **outJump) {
+#if defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE
         sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(slot));
         sljit_emit_op2(c, SLJIT_AND, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN));
         *outJump = sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN));
+#else
+        sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(slot) + 4);
+        sljit_emit_op2(c, SLJIT_AND32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN >> 32));
+        *outJump = sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN >> 32));
+#endif
     };
 
     auto guardNumber = [&](int slot) {
@@ -132,14 +139,50 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
 
     // Store NaN-boxed bool from SLJIT_R0 (0 or 1) into `slot`.
     auto storeBoxedBool = [&](int slot) {
+#if defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE
         sljit_emit_op2(c, SLJIT_ADD, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN | TAG_FALSE));
         sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_S1), slotOff(slot), SLJIT_R0, 0);
+#else
+        sljit_emit_op2(c, SLJIT_ADD32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(TAG_FALSE));
+        sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), slotOff(slot), SLJIT_R0, 0);
+        sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), slotOff(slot) + 4, SLJIT_IMM,
+                       static_cast<sljit_sw>(QNAN >> 32));
+#endif
     };
 
-    // Compute (val - (QNAN | TAG_NIL)) into SLJIT_R0: <= 1 unsigned means falsy (nil or false).
-    auto computeFalsy = [&](int slot) {
+#if !(defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE)
+    // R0 = (((uint32_t)(lo - TAG_NIL)) >> 1) | (hi ^ (QNAN >> 32))
+    // Equals 0 iff val is nil or false (falsy).
+    auto computeFalsyMask32 = [&](int slot) {
+        sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(slot));
+        sljit_emit_op2(c, SLJIT_SUB32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(TAG_NIL));
+        sljit_emit_op2(c, SLJIT_LSHR32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, 1);
+        sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_S1), slotOff(slot) + 4);
+        sljit_emit_op2(c, SLJIT_XOR32, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN >> 32));
+        sljit_emit_op2(c, SLJIT_OR32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_R1, 0);
+    };
+#endif
+
+    auto emitJumpIfFalsy = [&](int slot) -> struct sljit_jump * {
+#if defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE
         sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(slot));
         sljit_emit_op2(c, SLJIT_SUB, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN | TAG_NIL));
+        return sljit_emit_cmp(c, SLJIT_LESS_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 1);
+#else
+        computeFalsyMask32(slot);
+        return sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
+#endif
+    };
+
+    auto emitJumpIfTruthy = [&](int slot) -> struct sljit_jump * {
+#if defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(slot));
+        sljit_emit_op2(c, SLJIT_SUB, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(QNAN | TAG_NIL));
+        return sljit_emit_cmp(c, SLJIT_GREATER, SLJIT_R0, 0, SLJIT_IMM, 1);
+#else
+        computeFalsyMask32(slot);
+        return sljit_emit_cmp(c, SLJIT_NOT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
+#endif
     };
 
     for (size_t i = 0; i < ir.code.size(); ++i)
@@ -161,8 +204,15 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
         case IROp::ConstNum: {
             uint64_t bits = 0;
             std::memcpy(&bits, &ins.immD, sizeof(double));
+#if defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst), SLJIT_IMM,
                            static_cast<sljit_sw>(bits));
+#else
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst), SLJIT_IMM,
+                           static_cast<sljit_sw>(static_cast<uint32_t>(bits & 0xFFFFFFFFu)));
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst) + 4, SLJIT_IMM,
+                           static_cast<sljit_sw>(static_cast<uint32_t>(bits >> 32)));
+#endif
             break;
         }
         case IROp::ConstStr: {
@@ -179,13 +229,23 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
         case IROp::StoreLocal:
         case IROp::StoreArg: {
             sljit_sw dstOff = (ins.op == IROp::StoreArg) ? slotOff(ins.slot) : slotOff(ins.dst);
+#if defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(ins.src1));
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_S1), dstOff, SLJIT_R0, 0);
+#else
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(ins.src1));
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_S1), slotOff(ins.src1) + 4);
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), dstOff, SLJIT_R0, 0);
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), dstOff + 4, SLJIT_R1, 0);
+#endif
             break;
         }
         case IROp::StoreAddr: {
             sljit_emit_op2(c, SLJIT_ADD, SLJIT_R0, 0, SLJIT_S1, 0, SLJIT_IMM, slotOff(ins.src1));
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst), SLJIT_R0, 0);
+#if !(defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE)
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst) + 4, SLJIT_IMM, 0);
+#endif
             break;
         }
 
@@ -263,14 +323,21 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
         }
         case IROp::Neg: {
             guardNumber(ins.src1);
+#if defined(SLJIT_64BIT_ARCHITECTURE) && SLJIT_64BIT_ARCHITECTURE
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(ins.src1));
             sljit_emit_op2(c, SLJIT_XOR, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(SIGN_BIT));
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst), SLJIT_R0, 0);
+#else
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S1), slotOff(ins.src1));
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_S1), slotOff(ins.src1) + 4);
+            sljit_emit_op2(c, SLJIT_XOR32, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, static_cast<sljit_sw>(0x80000000u));
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst), SLJIT_R0, 0);
+            sljit_emit_op1(c, SLJIT_MOV32, SLJIT_MEM1(SLJIT_S1), slotOff(ins.dst) + 4, SLJIT_R1, 0);
+#endif
             break;
         }
         case IROp::Not: {
-            computeFalsy(ins.src1);
-            struct sljit_jump *isFalsy = sljit_emit_cmp(c, SLJIT_LESS_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 1);
+            struct sljit_jump *isFalsy = emitJumpIfFalsy(ins.src1);
             sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM, 0);
             struct sljit_jump *done = sljit_emit_jump(c, SLJIT_JUMP);
             sljit_set_label(isFalsy, sljit_emit_label(c));
@@ -342,13 +409,11 @@ JitFunc SljitIRBackend::compile(const IRFunction &ir)
             break;
         }
         case IROp::JumpIfFalse: {
-            computeFalsy(ins.src1);
-            wireJump(sljit_emit_cmp(c, SLJIT_LESS_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 1), ins.src2);
+            wireJump(emitJumpIfFalsy(ins.src1), ins.src2);
             break;
         }
         case IROp::JumpIfTrue: {
-            computeFalsy(ins.src1);
-            wireJump(sljit_emit_cmp(c, SLJIT_GREATER, SLJIT_R0, 0, SLJIT_IMM, 1), ins.src2);
+            wireJump(emitJumpIfTruthy(ins.src1), ins.src2);
             break;
         }
 
