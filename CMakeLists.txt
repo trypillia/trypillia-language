@@ -46,6 +46,8 @@ list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTMain.cp
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTRuntime.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/AOTModule.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/Linker.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm32/Encoder.cpp")
+list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm32/Arm32ObjectBackend.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm64/Encoder.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/arm64/Arm64ObjectBackend.cpp")
 list(REMOVE_ITEM CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/aot/x64/Encoder.cpp")
@@ -125,6 +127,8 @@ target_link_libraries(trypillia_rt PUBLIC trypillia_core)
 add_library(trypillia_aot STATIC
     src/vm/aot/AOTModule.cpp
     src/vm/aot/Linker.cpp
+    src/vm/aot/arm32/Encoder.cpp
+    src/vm/aot/arm32/Arm32ObjectBackend.cpp
     src/vm/aot/arm64/Encoder.cpp
     src/vm/aot/arm64/Arm64ObjectBackend.cpp
     src/vm/aot/x64/Encoder.cpp
