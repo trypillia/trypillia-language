@@ -11,6 +11,7 @@
 #include "../src/frontend/ast/AST.h"
 #include "../src/frontend/ast/ASTOptimizer.h"
 #include "../src/frontend/lexer/Lexer.h"
+#include "../src/frontend/module/ModuleLoader.h"
 #include "../src/frontend/parser/Parser.h"
 #include "../src/frontend/semantic/SemanticAnalyzer.h"
 #include "../src/utils/ErrorHandling.h"
@@ -40,6 +41,8 @@ struct trypillia_vm
     std::vector<std::unique_ptr<NativeBinding>> bindings;
     trypillia_step_fn stepFn = nullptr;
     void *stepUserData = nullptr;
+    trypillia_module_loader_fn moduleLoaderFn = nullptr;
+    void *moduleLoaderUserData = nullptr;
 };
 
 namespace
@@ -122,11 +125,73 @@ VMValue nativeTrampoline(int argCount, VMValue *args)
 }
 
 #ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
+bool embeddedModuleBridge(const std::string &path, const std::string &currentFile, std::string &outSource,
+                          std::string &outCanonical, std::string &outError, void *userData)
+{
+    auto *vm = static_cast<trypillia_vm_t *>(userData);
+    if (!vm || !vm->moduleLoaderFn)
+    {
+        return false;
+    }
+
+    char *rawSource = nullptr;
+    size_t rawSize = 0;
+    char *rawCanonical = nullptr;
+    char errBuf[256] = "";
+    int rc = vm->moduleLoaderFn(path.c_str(), currentFile.empty() ? nullptr : currentFile.c_str(), &rawSource,
+                                &rawSize, &rawCanonical, errBuf, sizeof(errBuf), vm->moduleLoaderUserData);
+    if (rc != 0 || !rawSource)
+    {
+        if (rawSource)
+            std::free(rawSource);
+        if (rawCanonical)
+            std::free(rawCanonical);
+        outError = errBuf[0] ? std::string(errBuf) : ("Could not load module '" + path + "'");
+        return false;
+    }
+
+    size_t len = rawSize > 0 ? rawSize : std::strlen(rawSource);
+    outSource.assign(rawSource, len);
+    std::free(rawSource);
+    if (rawCanonical)
+    {
+        outCanonical = rawCanonical;
+        std::free(rawCanonical);
+    }
+    return true;
+}
+
+class ScopedModuleLoader
+{
+  public:
+    explicit ScopedModuleLoader(trypillia_vm_t *vm)
+    {
+        prevFn_ = ModuleLoader::getEmbeddedLoader(&prevUserData_);
+        if (vm && vm->moduleLoaderFn)
+        {
+            ModuleLoader::setEmbeddedLoader(&embeddedModuleBridge, vm);
+        }
+        else
+        {
+            ModuleLoader::setEmbeddedLoader(nullptr, nullptr);
+        }
+    }
+    ~ScopedModuleLoader()
+    {
+        ModuleLoader::setEmbeddedLoader(prevFn_, prevUserData_);
+    }
+
+  private:
+    ModuleLoader::EmbeddedLoaderFn prevFn_ = nullptr;
+    void *prevUserData_ = nullptr;
+};
+
 ObjFunction *compileSourceUnguarded(trypillia_vm_t *vm, const char *source, const char *filename)
 {
     currentVM = &vm->vm;
     vm->lastError.clear();
     ErrorHandling::clearErrors();
+    ScopedModuleLoader loaderScope(vm);
 
     std::string src(source);
     Lexer lexer(src);
@@ -288,6 +353,14 @@ void trypillia_set_step_hook(trypillia_vm_t *vm, trypillia_step_fn fn, uint32_t 
     vm->vm.stepCounter = 0;
     vm->vm.stepHook = fn ? stepHookTrampoline : nullptr;
     vm->vm.stepHookData = fn ? vm : nullptr;
+}
+
+void trypillia_set_module_loader(trypillia_vm_t *vm, trypillia_module_loader_fn fn, void *user_data)
+{
+    if (!vm)
+        return;
+    vm->moduleLoaderFn = fn;
+    vm->moduleLoaderUserData = user_data;
 }
 
 void trypillia_set_instruction_limit(trypillia_vm_t *vm, uint64_t max_instructions)

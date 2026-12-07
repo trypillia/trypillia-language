@@ -4,8 +4,10 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
@@ -851,6 +853,134 @@ static void runSleepTests()
     assert(cpuMs < 15.0);
     trypillia_vm_destroy(vmDef);
 }
+
+struct MockModuleStore
+{
+    std::map<std::string, std::string> files;
+    int loadCount = 0;
+};
+
+static int mockModuleLoader(const char *path, const char * /*current_file*/, char **out_source, size_t *out_size,
+                            char **out_canonical, char *err_buf, size_t err_cap, void *user_data)
+{
+    auto *store = static_cast<MockModuleStore *>(user_data);
+    std::string key = path ? path : "";
+    if (key.size() >= 2 && key[0] == '.' && key[1] == '/')
+        key = key.substr(2);
+    while (!key.empty() && key.front() == '/')
+        key.erase(0, 1);
+    if (!store || store->files.find(key) == store->files.end())
+    {
+        std::snprintf(err_buf, err_cap, "Mock module not found: %s", key.c_str());
+        return -1;
+    }
+    ++store->loadCount;
+    const std::string &src = store->files[key];
+    char *buf = static_cast<char *>(std::malloc(src.size() + 1));
+    assert(buf != nullptr);
+    std::memcpy(buf, src.data(), src.size());
+    buf[src.size()] = '\0';
+    *out_source = buf;
+    *out_size = src.size();
+
+    char *canon = static_cast<char *>(std::malloc(key.size() + 2));
+    assert(canon != nullptr);
+    canon[0] = '/';
+    std::memcpy(canon + 1, key.data(), key.size() + 1);
+    *out_canonical = canon;
+    return 0;
+}
+
+static void runModuleAndOopTests()
+{
+    // 1. Without module loader, import fails cleanly with compile error + last_error.
+    {
+        trypillia_vm_t *vm = trypillia_vm_create();
+        assert(vm != nullptr);
+        assert(trypillia_eval(vm, "import \"missing.try\";", "no_loader.try") == TRYPILLIA_ERR_COMPILE);
+        assert(std::strstr(trypillia_last_error(vm), "module loader") != nullptr);
+        trypillia_vm_destroy(vm);
+    }
+
+    // 2. OOP inheritance, transitive imports, `load`, and deduplication via callback.
+    MockModuleStore store;
+    store.files["base.try"] = R"(
+        class Animal {
+            let name;
+            fn init(n) {
+                this.name = n;
+            }
+            fn speak() {
+                return this.name + " sound";
+            }
+        }
+    )";
+    store.files["dog.try"] = R"(
+        import "base.try";
+        class Dog < Animal {
+            fn init(n) {
+                this.name = n;
+            }
+            fn speak() {
+                return this.name + " barks";
+            }
+        }
+    )";
+    store.files["helper.try"] = R"(
+        fn doubleVal(x) {
+            return x * 2;
+        }
+    )";
+    store.files["counter.try"] = R"(
+        let modCounter = 0;
+        modCounter = modCounter + 1;
+        fn getModCounter() {
+            return modCounter;
+        }
+    )";
+
+    trypillia_vm_t *vm = trypillia_vm_create();
+    std::vector<std::string> printed;
+    trypillia_set_print_callback(vm, testPrintCallback, &printed);
+    trypillia_set_module_loader(vm, mockModuleLoader, &store);
+
+    const char *mainSrc = R"(
+        import "dog.try";
+        load "helper.try";
+        import "counter.try";
+        import "./counter.try";
+        let a = Animal("creature");
+        let d = Dog("sirko");
+        print("oop", a.speak(), d.speak(), doubleVal(21), getModCounter());
+    )";
+    assert(trypillia_eval(vm, mainSrc, "main.try") == TRYPILLIA_OK);
+    assert(printed.size() == 1);
+    assert(printed[0] == "oop creature sound sirko barks 42 1");
+
+    // 3. Missing module reports loader diagnostic via trypillia_last_error.
+    assert(trypillia_eval(vm, "import \"nope.try\";", "bad_imp.try") == TRYPILLIA_ERR_COMPILE);
+    assert(std::strstr(trypillia_last_error(vm), "Mock module not found: nope.try") != nullptr);
+
+    // 4. Precompiled bytecode bundles imported modules and runs on a VM with no loader.
+    uint8_t *bcData = nullptr;
+    size_t bcSize = 0;
+    const char *bcSrc = R"(
+        import "dog.try";
+        let bdog = Dog("bpatron");
+        print("bc_oop", bdog.speak());
+    )";
+    assert(trypillia_compile_to_bytecode(vm, bcSrc, "bundle.try", &bcData, &bcSize) == TRYPILLIA_OK);
+    assert(bcData != nullptr && bcSize > 0);
+    trypillia_vm_destroy(vm);
+
+    trypillia_vm_t *vmNoLoader = trypillia_vm_create();
+    std::vector<std::string> bcPrinted;
+    trypillia_set_print_callback(vmNoLoader, testPrintCallback, &bcPrinted);
+    assert(trypillia_exec_bytecode(vmNoLoader, bcData, bcSize) == TRYPILLIA_OK);
+    assert(bcPrinted.size() == 1 && bcPrinted[0] == "bc_oop bpatron barks");
+    trypillia_free_bytecode(bcData);
+    trypillia_vm_destroy(vmNoLoader);
+}
 #endif // !TRYPILLIA_EMBEDDED_NO_COMPILER
 
 int main()
@@ -1065,6 +1195,7 @@ int main()
     runStackUnwindTests();
     runMultiVmIsolationTests();
     runSleepTests();
+    runModuleAndOopTests();
 #endif
 
     std::printf("embedded_api_test passed!\n");

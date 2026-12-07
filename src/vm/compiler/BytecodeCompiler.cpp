@@ -1231,10 +1231,11 @@ class CompilerVisitor : public ASTVisitor
         ModuleLoadResult result = ModuleLoader().load(filename, compiler_filename, modules);
         if (!result.ok)
         {
-            if (!result.error.empty())
-            {
-                std::cerr << "Compile error: " << result.error << std::endl;
-            }
+            std::string msg = result.error.empty() ? ("Could not load module '" + filename + "'") : result.error;
+            ErrorHandling::reportError(msg);
+#ifndef TRYPILLIA_EMBEDDED
+            std::cerr << "Compile error: " << msg << std::endl;
+#endif
             return;
         }
         if (result.alreadyLoaded || !result.ast)

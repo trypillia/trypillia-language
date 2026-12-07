@@ -113,6 +113,16 @@ void trypillia_set_sleep_callback(trypillia_vm_t *vm, trypillia_sleep_fn fn, voi
 typedef int (*trypillia_step_fn)(trypillia_vm_t *vm, void *user_data);
 void trypillia_set_step_hook(trypillia_vm_t *vm, trypillia_step_fn fn, uint32_t interval, void *user_data);
 
+/* Optional file module loader for `import "..."` and `load "..."` in embedded mode.
+ * `path` is the resolved path (relative to `current_file` when present).
+ * Return 0 on success after allocating `*out_source` (`*out_size` bytes, NUL-terminated or raw)
+ * via malloc(), and optionally `*out_canonical` via malloc() for deduplication (both freed by Trypillia).
+ * Return non-zero on failure and optionally write a diagnostic into `err_buf` (`err_cap` bytes). */
+typedef int (*trypillia_module_loader_fn)(const char *path, const char *current_file, char **out_source,
+                                          size_t *out_size, char **out_canonical, char *err_buf, size_t err_cap,
+                                          void *user_data);
+void trypillia_set_module_loader(trypillia_vm_t *vm, trypillia_module_loader_fn fn, void *user_data);
+
 /* Maximum number of VM instructions a single eval / exec / call may run (0 = unlimited).
  * The limit is enforced in step-interval granularity; exceeding it yields
  * TRYPILLIA_ERR_INSTRUCTION_LIMIT. The counter restarts for every top-level run. */

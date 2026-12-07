@@ -521,7 +521,13 @@ class SemanticVisitor : public ASTVisitor
         std::unordered_set<std::string> localModules;
         auto &modules = loadedModules ? *loadedModules : localModules;
         ModuleLoadResult result = ModuleLoader().load(filename, currentFilename, modules);
-        if (!result.ok || result.alreadyLoaded || !result.ast)
+        if (!result.ok)
+        {
+            ErrorHandling::reportError(result.error.empty() ? ("Could not load module '" + filename + "'")
+                                                            : result.error);
+            return;
+        }
+        if (result.alreadyLoaded || !result.ast)
         {
             return;
         }
