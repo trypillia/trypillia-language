@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <netinet/in.h>
@@ -380,6 +381,62 @@ static void runWebSocketTests()
     trypillia_vm_destroy(vm);
 }
 
+static int abortAfterThreeCalls(trypillia_vm_t *vm, void *userData)
+{
+    (void)vm;
+    int *calls = static_cast<int *>(userData);
+    return ++(*calls) >= 3;
+}
+
+static void runBudgetTests()
+{
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+    std::vector<std::string> printed;
+    trypillia_set_print_callback(vm, testPrintCallback, &printed);
+
+    const char *spin = "while (true) { }";
+
+    // Instruction limit stops a runaway loop and the VM stays usable afterwards.
+    trypillia_set_instruction_limit(vm, 50000);
+    assert(trypillia_eval(vm, spin, "spin_limit.try") == TRYPILLIA_ERR_INSTRUCTION_LIMIT);
+    assert(std::strstr(trypillia_last_error(vm), "Instruction limit") != nullptr);
+    trypillia_set_instruction_limit(vm, 0);
+    assert(trypillia_eval(vm, "print(\"after_limit\");", "ok1.try") == TRYPILLIA_OK);
+    assert(printed.back() == "after_limit");
+
+    // A short script fits comfortably inside the budget (counter restarts per run).
+    trypillia_set_instruction_limit(vm, 100000);
+    for (int i = 0; i < 3; ++i)
+        assert(trypillia_eval(vm,
+                              "fn work() { let t = 0; for (let k = 0; k < 100; k++) { t = t + k; } return t; } work();",
+                              "short.try") == TRYPILLIA_OK);
+    trypillia_set_instruction_limit(vm, 0);
+
+    // Step hook can abort execution.
+    int hookCalls = 0;
+    trypillia_set_step_hook(vm, abortAfterThreeCalls, 64, &hookCalls);
+    assert(trypillia_eval(vm, spin, "spin_hook.try") == TRYPILLIA_ERR_INTERRUPTED);
+    assert(hookCalls == 3);
+    trypillia_set_step_hook(vm, nullptr, 0, nullptr);
+
+    // Interrupt from another thread.
+    std::thread interrupter([vm]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        trypillia_interrupt(vm);
+    });
+    assert(trypillia_eval(vm, spin, "spin_interrupt.try") == TRYPILLIA_ERR_INTERRUPTED);
+    interrupter.join();
+    assert(std::strstr(trypillia_last_error(vm), "interrupted") != nullptr);
+
+    // An interrupt requested while idle is discarded by the next run.
+    trypillia_interrupt(vm);
+    assert(trypillia_eval(vm, "print(\"after_idle_interrupt\");", "ok2.try") == TRYPILLIA_OK);
+    assert(printed.back() == "after_idle_interrupt");
+
+    trypillia_vm_destroy(vm);
+}
+
 int main()
 {
     // 1. Core language features: closures, recursion, classes, lists, maps, Math, JSON, String, Random, Promise
@@ -580,6 +637,8 @@ int main()
         assert(out[1] == "re_misc axb 1:a 2:b nil false");
         trypillia_vm_destroy(reVm);
     }
+
+    runBudgetTests();
 
     std::printf("embedded_api_test passed!\n");
     return 0;

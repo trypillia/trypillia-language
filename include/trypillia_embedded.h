@@ -16,7 +16,9 @@ typedef enum trypillia_status
     TRYPILLIA_ERR_COMPILE = 1,
     TRYPILLIA_ERR_RUNTIME = 2,
     TRYPILLIA_ERR_INVALID_ARG = 3,
-    TRYPILLIA_ERR_BYTECODE = 4
+    TRYPILLIA_ERR_BYTECODE = 4,
+    TRYPILLIA_ERR_INTERRUPTED = 5,        /* aborted by trypillia_interrupt() or a step hook */
+    TRYPILLIA_ERR_INSTRUCTION_LIMIT = 6   /* exceeded trypillia_set_instruction_limit() */
 } trypillia_status_t;
 
 typedef enum trypillia_val_type
@@ -95,6 +97,23 @@ void trypillia_vm_destroy(trypillia_vm_t *vm);
 
 void trypillia_set_print_callback(trypillia_vm_t *vm, trypillia_print_fn cb, void *user_data);
 void trypillia_set_net_transport(trypillia_vm_t *vm, const trypillia_net_transport_t *transport);
+
+/* Step hook, invoked from the interpreter loop every `interval` instructions (0 = default 1024).
+ * Return non-zero to abort the running script with TRYPILLIA_ERR_INTERRUPTED. Typical uses:
+ * feeding a task watchdog (esp_task_wdt_reset), yielding to an RTOS scheduler, or enforcing a
+ * wall-clock deadline. Pass fn = NULL to remove the hook. */
+typedef int (*trypillia_step_fn)(trypillia_vm_t *vm, void *user_data);
+void trypillia_set_step_hook(trypillia_vm_t *vm, trypillia_step_fn fn, uint32_t interval, void *user_data);
+
+/* Maximum number of VM instructions a single eval / exec / call may run (0 = unlimited).
+ * The limit is enforced in step-interval granularity; exceeding it yields
+ * TRYPILLIA_ERR_INSTRUCTION_LIMIT. The counter restarts for every top-level run. */
+void trypillia_set_instruction_limit(trypillia_vm_t *vm, uint64_t max_instructions);
+
+/* Ask the running script to stop. Safe to call from another thread or an ISR-deferred task.
+ * The script stops with TRYPILLIA_ERR_INTERRUPTED. A request made while the VM is idle is
+ * discarded when the next run starts. */
+void trypillia_interrupt(trypillia_vm_t *vm);
 trypillia_status_t trypillia_register_native(trypillia_vm_t *vm, const char *name, int arity, trypillia_native_fn fn,
                                              void *user_data);
 

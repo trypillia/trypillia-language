@@ -232,11 +232,62 @@ VMValue VM::peek(int distance)
     return stack[(stackTop - stack) - 1 - distance];
 }
 
+#ifdef TRYPILLIA_EMBEDDED
+bool VM::checkExecutionBudget()
+{
+    if (haltReason != HaltReason::NONE)
+        return false;
+
+    instructionCount += stepInterval;
+    if (instructionLimit != 0 && instructionCount > instructionLimit)
+    {
+        haltReason = HaltReason::INSTRUCTION_LIMIT;
+        return false;
+    }
+    if (interruptRequested.load(std::memory_order_relaxed))
+    {
+        haltReason = HaltReason::INTERRUPTED;
+        return false;
+    }
+    if (stepHook && stepHook(this, stepHookData))
+    {
+        haltReason = HaltReason::INTERRUPTED;
+        return false;
+    }
+    return true;
+}
+
+const char *VM::haltMessage() const
+{
+    switch (haltReason)
+    {
+    case HaltReason::INTERRUPTED:
+        return "Execution interrupted.";
+    case HaltReason::INSTRUCTION_LIMIT:
+        return "Instruction limit exceeded.";
+    case HaltReason::NONE:
+    default:
+        return "Execution halted.";
+    }
+}
+
+void VM::resetExecutionState()
+{
+    haltReason = HaltReason::NONE;
+    instructionCount = 0;
+    stepCounter = 0;
+    interruptRequested.store(false, std::memory_order_relaxed);
+}
+#endif
+
 InterpretResult VM::interpret(ObjFunction *function)
 {
     resetStack();
     frames.clear();
     openUpvalues = nullptr;
+#ifdef TRYPILLIA_EMBEDDED
+    resetExecutionState();
+#endif
 
     auto closure = new ObjClosure(function);
     push(closure);
@@ -323,6 +374,17 @@ InterpretResult VM::run(int targetFrameDepth)
 
     for (;;)
     {
+#ifdef TRYPILLIA_EMBEDDED
+        if (++stepCounter >= stepInterval)
+        {
+            stepCounter = 0;
+            if (!checkExecutionBudget())
+            {
+                stackOverflowJmpBuf = nullptr;
+                return runtimeError(haltMessage());
+            }
+        }
+#endif
         uint8_t instruction;
         instruction = READ_BYTE();
         if (collectCoverage)

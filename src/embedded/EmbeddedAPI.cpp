@@ -34,6 +34,8 @@ struct trypillia_vm
     VM vm;
     std::string lastError;
     std::vector<std::unique_ptr<NativeBinding>> bindings;
+    trypillia_step_fn stepFn = nullptr;
+    void *stepUserData = nullptr;
 };
 
 namespace
@@ -158,6 +160,30 @@ ObjFunction *compileSource(trypillia_vm_t *vm, const char *source, const char *f
 }
 } // namespace
 
+namespace
+{
+bool stepHookTrampoline(VM *, void *handle)
+{
+    auto *h = static_cast<trypillia_vm *>(handle);
+    return h->stepFn != nullptr && h->stepFn(h, h->stepUserData) != 0;
+}
+
+// Maps the VM halt reason (if any) onto the public status code.
+trypillia_status_t runtimeStatus(const trypillia_vm_t *vm)
+{
+    switch (vm->vm.haltReason)
+    {
+    case VM::HaltReason::INTERRUPTED:
+        return TRYPILLIA_ERR_INTERRUPTED;
+    case VM::HaltReason::INSTRUCTION_LIMIT:
+        return TRYPILLIA_ERR_INSTRUCTION_LIMIT;
+    case VM::HaltReason::NONE:
+    default:
+        return TRYPILLIA_ERR_RUNTIME;
+    }
+}
+} // namespace
+
 extern "C" {
 
 trypillia_vm_t *trypillia_vm_create(void)
@@ -186,6 +212,30 @@ void trypillia_set_net_transport(trypillia_vm_t *vm, const trypillia_net_transpo
 {
     (void)vm;
     StdLib::Net::setTransport(transport);
+}
+
+void trypillia_set_step_hook(trypillia_vm_t *vm, trypillia_step_fn fn, uint32_t interval, void *user_data)
+{
+    if (!vm)
+        return;
+    vm->stepFn = fn;
+    vm->stepUserData = user_data;
+    vm->vm.stepInterval = interval > 0 ? interval : 1024;
+    vm->vm.stepCounter = 0;
+    vm->vm.stepHook = fn ? stepHookTrampoline : nullptr;
+    vm->vm.stepHookData = fn ? vm : nullptr;
+}
+
+void trypillia_set_instruction_limit(trypillia_vm_t *vm, uint64_t max_instructions)
+{
+    if (vm)
+        vm->vm.instructionLimit = max_instructions;
+}
+
+void trypillia_interrupt(trypillia_vm_t *vm)
+{
+    if (vm)
+        vm->vm.interruptRequested.store(true, std::memory_order_relaxed);
 }
 
 trypillia_status_t trypillia_register_native(trypillia_vm_t *vm, const char *name, int arity, trypillia_native_fn fn,
@@ -227,8 +277,8 @@ trypillia_status_t trypillia_eval(trypillia_vm_t *vm, const char *source, const 
     if (res == InterpretResult::INTERPRET_RUNTIME_ERROR)
     {
         if (vm->lastError.empty())
-            vm->lastError = "Runtime error.";
-        return TRYPILLIA_ERR_RUNTIME;
+            vm->lastError = vm->vm.haltReason == VM::HaltReason::NONE ? "Runtime error." : vm->vm.haltMessage();
+        return runtimeStatus(vm);
     }
 
     return TRYPILLIA_OK;
@@ -289,8 +339,8 @@ trypillia_status_t trypillia_exec_bytecode(trypillia_vm_t *vm, const uint8_t *da
     InterpretResult res = vm->vm.interpret(function);
     if (res == InterpretResult::INTERPRET_RUNTIME_ERROR)
     {
-        vm->lastError = "Runtime error.";
-        return TRYPILLIA_ERR_RUNTIME;
+        vm->lastError = vm->vm.haltReason == VM::HaltReason::NONE ? "Runtime error." : vm->vm.haltMessage();
+        return runtimeStatus(vm);
     }
 
     return TRYPILLIA_OK;

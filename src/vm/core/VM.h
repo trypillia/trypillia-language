@@ -2,7 +2,10 @@
 #define TRYPILLIA_VM_H
 
 #include <csetjmp>
-#ifndef TRYPILLIA_EMBEDDED
+#include <cstdint>
+#ifdef TRYPILLIA_EMBEDDED
+#include <atomic>
+#else
 #include <csignal>
 #endif
 #include <string>
@@ -111,6 +114,32 @@ class VM
     InterpretResult interpret(ObjFunction *function);
 
     void resetCoverage();
+
+#ifdef TRYPILLIA_EMBEDDED
+    // Execution budget (embedded only). The interpreter loop calls checkExecutionBudget() every
+    // `stepInterval` instructions so that runaway scripts can be stopped before they trip a
+    // hardware watchdog or block the host application.
+    enum class HaltReason
+    {
+        NONE,
+        INTERRUPTED,
+        INSTRUCTION_LIMIT
+    };
+    using StepHook = bool (*)(VM *vm, void *userData); // return true to abort execution
+
+    std::atomic<bool> interruptRequested{false};
+    HaltReason haltReason = HaltReason::NONE;
+    uint64_t instructionLimit = 0; // 0 = unlimited; counted in stepInterval granularity
+    uint64_t instructionCount = 0;
+    uint32_t stepInterval = 1024;
+    uint32_t stepCounter = 0;
+    StepHook stepHook = nullptr;
+    void *stepHookData = nullptr;
+
+    bool checkExecutionBudget();
+    const char *haltMessage() const;
+    void resetExecutionState();
+#endif
 };
 
 #endif // TRYPILLIA_VM_H
