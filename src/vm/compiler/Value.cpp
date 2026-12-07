@@ -22,7 +22,7 @@ VMValue::VMValue(const char *s)
     val = SIGN_BIT | QNAN | (uint64_t)(uintptr_t)obj;
 }
 
-Obj::Obj(ObjType type) : type(type), isMarked(false), nextObj(nullptr)
+Obj::Obj(ObjType type) : type(type), nextObj(nullptr), isMarked(false)
 {
     if (currentVM)
     {
