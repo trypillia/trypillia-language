@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -108,18 +109,25 @@ void FirmwareRuntime::onPrint(const char *msg, void *userData) {
 
 void FirmwareRuntime::onSleep(uint32_t ms, void *userData) {
     auto *self = static_cast<FirmwareRuntime *>(userData);
-    if (self && self->cfg_.delayMs) {
-        if (!self->cfg_.pollSerial) {
-            self->cfg_.delayMs(ms);
-            return;
-        }
-        while (ms > 0) {
-            uint32_t slice = std::min<uint32_t>(ms, 20);
-            self->cfg_.delayMs(slice);
-            ms -= slice;
-            self->pollSerial();
-            if (self->interruptPending_.load(std::memory_order_acquire)) break;
-        }
+    if (!self) {
+        return;
+    }
+    self->maybeDisarmBootGuard();
+    if (!self->cfg_.delayMs) {
+        return;
+    }
+    if (!self->cfg_.pollSerial) {
+        self->cfg_.delayMs(ms);
+        self->maybeDisarmBootGuard();
+        return;
+    }
+    while (ms > 0) {
+        uint32_t slice = std::min<uint32_t>(ms, 20);
+        self->cfg_.delayMs(slice);
+        ms -= slice;
+        self->pollSerial();
+        self->maybeDisarmBootGuard();
+        if (self->interruptPending_.load(std::memory_order_acquire)) break;
     }
 }
 
@@ -129,6 +137,7 @@ int FirmwareRuntime::onStep(trypillia_vm_t *vm, void *userData) {
     if (!self) {
         return 0;
     }
+    self->maybeDisarmBootGuard();
     self->pollSerial();
     if (self->interruptPending_.exchange(false, std::memory_order_acq_rel)) {
         return 1;
@@ -137,6 +146,21 @@ int FirmwareRuntime::onStep(trypillia_vm_t *vm, void *userData) {
         self->cfg_.yieldHook();
     }
     return 0;
+}
+
+uint64_t FirmwareRuntime::nowMs() const {
+    if (cfg_.uptimeMsFn) {
+        return cfg_.uptimeMsFn();
+    }
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+}
+
+void FirmwareRuntime::maybeDisarmBootGuard() {
+    if (bootGuardArmed_ && (nowMs() - bootGuardStartMs_) >= cfg_.bootGuardStableMs) {
+        removeFile(kBootGuardFile);
+        bootGuardArmed_ = false;
+    }
 }
 
 void FirmwareRuntime::pollSerial() {
@@ -372,10 +396,15 @@ bool FirmwareRuntime::bootAndRun(bool wasCrashReset) {
 
     const uint8_t marker = '1';
     writeFileBytes(kBootGuardFile, &marker, 1, false);
+    bootGuardStartMs_ = nowMs();
+    bootGuardArmed_ = true;
 
     std::string err;
     bool ok = runFile(target, &err);
-    removeFile(kBootGuardFile);
+    if (bootGuardArmed_) {
+        removeFile(kBootGuardFile);
+        bootGuardArmed_ = false;
+    }
 
     if (!ok && !err.empty()) {
         writeLine("ERR autostart: " + err);

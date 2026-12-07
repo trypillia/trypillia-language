@@ -18,11 +18,13 @@ struct FirmwareConfig {
     std::string fsRoot = "/fs";
     size_t maxMemBytes = 256 * 1024;
     uint32_t stepHookInterval = 1024;
+    uint32_t bootGuardStableMs = 3000;
     std::string version = "0.1.0";
     std::string chip = "host";
 
     std::function<void(const char *data, size_t len)> writeSerial;
     std::function<void(uint32_t ms)> delayMs;
+    std::function<uint64_t()> uptimeMsFn;
     std::function<void()> rebootFn;
     std::function<void()> yieldHook;
     std::function<void(FirmwareRuntime &)> pollSerial;
@@ -78,7 +80,11 @@ private:
     void handleDrive(const std::string &args);
     bool recoverDriveRename();
     void pollSerial();
+    uint64_t nowMs() const;
+    void maybeDisarmBootGuard();
     bool polling_ = false;
+    bool bootGuardArmed_ = false;
+    uint64_t bootGuardStartMs_ = 0;
     void handleLs();
     void handleCat(const std::string &name);
     void handlePut(const std::string &args);

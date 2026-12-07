@@ -591,6 +591,72 @@ void testExtendedHalBindings() {
 #endif
 }
 
+void testBootGuardDisarmDuringLoop() {
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
+    TempDir tmp;
+    std::mutex outMtx;
+    std::string outBuf;
+    std::atomic<uint64_t> fakeClockMs{1000};
+
+    const std::string loopSrc =
+        "let ticks = 0;\n"
+        "while (true) {\n"
+        "    ticks = ticks + 1;\n"
+        "    Time.sleep(100);\n"
+        "}\n";
+    writeRawFile(tmp.path + "/main.try", reinterpret_cast<const uint8_t *>(loopSrc.data()), loopSrc.size());
+
+    auto makeCfg = [&]() {
+        FirmwareConfig cfg;
+        cfg.fsRoot = tmp.path;
+        cfg.stepHookInterval = 32;
+        cfg.bootGuardStableMs = 300;
+        cfg.uptimeMsFn = [&]() { return fakeClockMs.load(std::memory_order_acquire); };
+        cfg.delayMs = [&](uint32_t ms) {
+            fakeClockMs.fetch_add(ms, std::memory_order_acq_rel);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        cfg.writeSerial = [&](const char *d, size_t len) {
+            std::lock_guard<std::mutex> lock(outMtx);
+            outBuf.append(d, len);
+        };
+        return cfg;
+    };
+
+    {
+        FirmwareRuntime rt(makeCfg());
+        std::thread interrupter([&]() {
+            for (int i = 0; i < 40; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                if (fakeClockMs >= 1500 && !fileExists(tmp.path + "/.boot_guard")) {
+                    break;
+                }
+            }
+            // .boot_guard must already be disarmed while the infinite loop is still running!
+            assert(!fileExists(tmp.path + "/.boot_guard"));
+            const uint8_t ctrlC = 0x03;
+            rt.feedBytes(&ctrlC, 1);
+        });
+        rt.bootAndRun(false);
+        interrupter.join();
+    }
+
+    // Subsequent power-on must run normally without triggering safe mode.
+    {
+        FirmwareRuntime rt2(makeCfg());
+        std::thread stopper([&]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            const uint8_t ctrlC = 0x03;
+            rt2.feedBytes(&ctrlC, 1);
+        });
+        rt2.bootAndRun(false);
+        stopper.join();
+        assert(!rt2.isSafeMode());
+        assert(takeOutput(outBuf, outMtx).find("WARN safe_mode_active") == std::string::npos);
+    }
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -601,6 +667,7 @@ int main() {
     testDriveWhileRunning();
     testFileModulesAndOop();
     testExtendedHalBindings();
+    testBootGuardDisarmDuringLoop();
     std::printf("esp32_firmware_test: ALL PASSED\n");
     return 0;
 }

@@ -63,7 +63,7 @@ In `monitor`, press `Ctrl+C` (`0x03`) to interrupt a running script immediately 
 
 1. On boot, the firmware inspects `esp_reset_reason()` and checks for `/fs/.boot_guard`.
 2. If the previous boot crashed (`PANIC`, `WDT`, `BROWNOUT`) or left `.boot_guard` behind, the firmware clears `.boot_guard`, enters **Safe Mode** (`WARN safe_mode_active`), skips autostart, and drops straight into the UART shell so you can inspect or remove a broken script (`rm main.try`).
-3. Otherwise it creates `.boot_guard`, runs `/fs/main.tryb` if present (preferred) or `/fs/main.try`, and deletes `.boot_guard` upon clean completion.
+3. Otherwise it creates `.boot_guard`, runs `/fs/main.tryb` if present (preferred) or `/fs/main.try`, and deletes `.boot_guard` once the script has run stably for 3 seconds (or upon clean completion) so power cycles of long-running loops do not falsely trigger Safe Mode.
 
 ### OOP & SPIFFS File Modules
 
