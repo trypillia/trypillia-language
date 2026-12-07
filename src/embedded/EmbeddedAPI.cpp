@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -103,7 +104,7 @@ VMValue nativeTrampoline(int argCount, VMValue *args)
     return cValToVMValue(ret);
 }
 
-ObjFunction *compileSource(trypillia_vm_t *vm, const char *source, const char *filename)
+ObjFunction *compileSourceUnguarded(trypillia_vm_t *vm, const char *source, const char *filename)
 {
     currentVM = &vm->vm;
     vm->lastError.clear();
@@ -158,6 +159,33 @@ ObjFunction *compileSource(trypillia_vm_t *vm, const char *source, const char *f
 
     return function;
 }
+
+ObjFunction *compileSource(trypillia_vm_t *vm, const char *source, const char *filename)
+{
+    try
+    {
+        return compileSourceUnguarded(vm, source, filename);
+    }
+    catch (const std::bad_alloc &)
+    {
+        vm->lastError = "Out of memory.";
+        return nullptr;
+    }
+}
+
+// Runs the VM, turning allocator failures into a regular OUT_OF_MEMORY halt.
+InterpretResult interpretGuarded(trypillia_vm_t *vm, ObjFunction *function)
+{
+    try
+    {
+        return vm->vm.interpret(function);
+    }
+    catch (const std::bad_alloc &)
+    {
+        vm->vm.haltReason = VM::HaltReason::OUT_OF_MEMORY;
+        return InterpretResult::INTERPRET_RUNTIME_ERROR;
+    }
+}
 } // namespace
 
 namespace
@@ -177,6 +205,8 @@ trypillia_status_t runtimeStatus(const trypillia_vm_t *vm)
         return TRYPILLIA_ERR_INTERRUPTED;
     case VM::HaltReason::INSTRUCTION_LIMIT:
         return TRYPILLIA_ERR_INSTRUCTION_LIMIT;
+    case VM::HaltReason::OUT_OF_MEMORY:
+        return TRYPILLIA_ERR_OUT_OF_MEMORY;
     case VM::HaltReason::NONE:
     default:
         return TRYPILLIA_ERR_RUNTIME;
@@ -238,6 +268,17 @@ void trypillia_interrupt(trypillia_vm_t *vm)
         vm->vm.interruptRequested.store(true, std::memory_order_relaxed);
 }
 
+void trypillia_set_memory_limit(trypillia_vm_t *vm, size_t max_bytes)
+{
+    if (vm)
+        vm->vm.memoryLimit = max_bytes;
+}
+
+size_t trypillia_heap_estimate(const trypillia_vm_t *vm)
+{
+    return vm ? vm->vm.liveBytes + vm->vm.bytesAllocated : 0;
+}
+
 trypillia_status_t trypillia_register_native(trypillia_vm_t *vm, const char *name, int arity, trypillia_native_fn fn,
                                              void *user_data)
 {
@@ -267,7 +308,7 @@ trypillia_status_t trypillia_eval(trypillia_vm_t *vm, const char *source, const 
         return TRYPILLIA_ERR_COMPILE;
 
     currentVM = &vm->vm;
-    InterpretResult res = vm->vm.interpret(function);
+    InterpretResult res = interpretGuarded(vm, function);
     if (res == InterpretResult::INTERPRET_COMPILE_ERROR)
     {
         if (vm->lastError.empty())
@@ -336,7 +377,7 @@ trypillia_status_t trypillia_exec_bytecode(trypillia_vm_t *vm, const uint8_t *da
         return TRYPILLIA_ERR_BYTECODE;
     }
 
-    InterpretResult res = vm->vm.interpret(function);
+    InterpretResult res = interpretGuarded(vm, function);
     if (res == InterpretResult::INTERPRET_RUNTIME_ERROR)
     {
         vm->lastError = vm->vm.haltReason == VM::HaltReason::NONE ? "Runtime error." : vm->vm.haltMessage();

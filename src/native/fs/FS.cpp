@@ -82,11 +82,15 @@ static VMValue fileRead(int argCount, VMValue *args)
     if (!data || !data->fp)
         return makeResultErr(currentVM, "File is not open");
 
+    // Never let a single read exceed half of the VM memory budget (when one is configured).
+    const size_t cap = (currentVM && currentVM->memoryLimit != 0) ? currentVM->memoryLimit / 2 : static_cast<size_t>(-1);
     std::string content;
     std::string chunk(1024, '\0');
     size_t n = 0;
     while ((n = std::fread(&chunk[0], 1, chunk.size(), data->fp)) > 0)
     {
+        if (content.size() + n > cap)
+            return makeResultErr(currentVM, "File is too large for the configured memory limit");
         content.append(chunk.data(), n);
     }
     return makeResultOk(currentVM, content);

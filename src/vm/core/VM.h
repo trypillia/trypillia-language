@@ -123,7 +123,8 @@ class VM
     {
         NONE,
         INTERRUPTED,
-        INSTRUCTION_LIMIT
+        INSTRUCTION_LIMIT,
+        OUT_OF_MEMORY
     };
     using StepHook = bool (*)(VM *vm, void *userData); // return true to abort execution
 
@@ -139,6 +140,13 @@ class VM
     bool checkExecutionBudget();
     const char *haltMessage() const;
     void resetExecutionState();
+
+    // Heap budget (embedded only). `liveBytes` is the estimated size of the objects that survived
+    // the last collection; `bytesAllocated` counts what was allocated since. When their sum exceeds
+    // `memoryLimit` a collection is forced, and if that does not help the script is halted.
+    size_t memoryLimit = 0; // 0 = unlimited
+    size_t liveBytes = 0;
+    bool enforceMemoryLimit();
 #endif
 };
 

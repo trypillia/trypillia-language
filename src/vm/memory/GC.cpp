@@ -8,6 +8,47 @@
 
 std::vector<Obj *> grayStack;
 
+#ifdef TRYPILLIA_EMBEDDED
+// Rough per-object footprint used to enforce VM::memoryLimit. Every object is charged the same
+// 256-byte base as the allocation heuristic in Obj::Obj, plus its dominant payload.
+static size_t estimateObjectBytes(Obj *obj)
+{
+    size_t bytes = 256;
+    switch (obj->type)
+    {
+    case ObjType::OBJ_STRING: {
+        auto *s = static_cast<ObjString *>(obj);
+        if (s->isFlat)
+            bytes += s->flatData.capacity();
+        break;
+    }
+    case ObjType::OBJ_LIST:
+        bytes += static_cast<ObjList *>(obj)->elements.capacity() * sizeof(VMValue);
+        break;
+    case ObjType::OBJ_MAP:
+        bytes += static_cast<ObjMap *>(obj)->values.size() * 2 * sizeof(VMValue);
+        break;
+    case ObjType::OBJ_INSTANCE:
+        bytes += static_cast<ObjInstance *>(obj)->fields.size() * (sizeof(VMValue) + 32);
+        break;
+    case ObjType::OBJ_CLASS: {
+        auto *k = static_cast<ObjClass *>(obj);
+        bytes += (k->methods.size() + k->statics.size()) * (sizeof(VMValue) + 32);
+        break;
+    }
+    case ObjType::OBJ_FUNCTION: {
+        auto *f = static_cast<ObjFunction *>(obj);
+        if (f->chunk)
+            bytes += f->chunk->code.capacity() + f->chunk->constants.capacity() * sizeof(VMValue);
+        break;
+    }
+    default:
+        break;
+    }
+    return bytes;
+}
+#endif
+
 void GC::markValue(VMValue &value)
 {
     if (value.isObj())
@@ -177,6 +218,9 @@ void GC::collect(VM *vm)
 
     // 2. Sweep
     Obj **object = &vm->objects;
+#ifdef TRYPILLIA_EMBEDDED
+    size_t live = 0;
+#endif
     while (*object != nullptr)
     {
         if (!(*object)->isMarked)
@@ -187,6 +231,9 @@ void GC::collect(VM *vm)
         }
         else
         {
+#ifdef TRYPILLIA_EMBEDDED
+            live += estimateObjectBytes(*object);
+#endif
             (*object)->isMarked = false;
             object = &(*object)->nextObj;
         }
@@ -194,4 +241,7 @@ void GC::collect(VM *vm)
 
     // reset threshold
     vm->bytesAllocated = 0;
+#ifdef TRYPILLIA_EMBEDDED
+    vm->liveBytes = live;
+#endif
 }

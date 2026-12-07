@@ -18,7 +18,8 @@ typedef enum trypillia_status
     TRYPILLIA_ERR_INVALID_ARG = 3,
     TRYPILLIA_ERR_BYTECODE = 4,
     TRYPILLIA_ERR_INTERRUPTED = 5,        /* aborted by trypillia_interrupt() or a step hook */
-    TRYPILLIA_ERR_INSTRUCTION_LIMIT = 6   /* exceeded trypillia_set_instruction_limit() */
+    TRYPILLIA_ERR_INSTRUCTION_LIMIT = 6,  /* exceeded trypillia_set_instruction_limit() */
+    TRYPILLIA_ERR_OUT_OF_MEMORY = 7       /* exceeded trypillia_set_memory_limit() or the allocator failed */
 } trypillia_status_t;
 
 typedef enum trypillia_val_type
@@ -114,6 +115,15 @@ void trypillia_set_instruction_limit(trypillia_vm_t *vm, uint64_t max_instructio
  * The script stops with TRYPILLIA_ERR_INTERRUPTED. A request made while the VM is idle is
  * discarded when the next run starts. */
 void trypillia_interrupt(trypillia_vm_t *vm);
+
+/* Soft cap on the VM heap (estimated bytes of live script objects, 0 = unlimited). Once the
+ * estimate passes the cap the collector runs; if that does not free enough, the script stops
+ * with TRYPILLIA_ERR_OUT_OF_MEMORY instead of exhausting the device heap. Native allocations
+ * such as File.read honour the cap too. Allocator failures (std::bad_alloc) are reported with
+ * the same status. Pick a cap comfortably below the free heap of the target, since runtime
+ * overhead outside script objects is not counted. */
+void trypillia_set_memory_limit(trypillia_vm_t *vm, size_t max_bytes);
+size_t trypillia_heap_estimate(const trypillia_vm_t *vm);
 trypillia_status_t trypillia_register_native(trypillia_vm_t *vm, const char *name, int arity, trypillia_native_fn fn,
                                              void *user_data);
 

@@ -265,6 +265,8 @@ const char *VM::haltMessage() const
         return "Execution interrupted.";
     case HaltReason::INSTRUCTION_LIMIT:
         return "Instruction limit exceeded.";
+    case HaltReason::OUT_OF_MEMORY:
+        return "Out of memory.";
     case HaltReason::NONE:
     default:
         return "Execution halted.";
@@ -277,6 +279,21 @@ void VM::resetExecutionState()
     instructionCount = 0;
     stepCounter = 0;
     interruptRequested.store(false, std::memory_order_relaxed);
+}
+
+bool VM::enforceMemoryLimit()
+{
+    if (memoryLimit == 0)
+        return true;
+    if (liveBytes + bytesAllocated <= memoryLimit)
+        return true;
+
+    GC::collect(this);
+    if (liveBytes + bytesAllocated <= memoryLimit)
+        return true;
+
+    haltReason = HaltReason::OUT_OF_MEMORY;
+    return false;
 }
 #endif
 
@@ -774,6 +791,10 @@ InterpretResult VM::run(int targetFrameDepth)
         case static_cast<uint8_t>(OpCode::OP_LOOP): {
             if (bytesAllocated > nextGC)
                 GC::collect(this);
+#ifdef TRYPILLIA_EMBEDDED
+            if (memoryLimit != 0 && !enforceMemoryLimit())
+                return runtimeError(haltMessage());
+#endif
             uint16_t offset = READ_SHORT();
             frame->ip -= offset;
             break;
@@ -1036,6 +1057,10 @@ InterpretResult VM::run(int targetFrameDepth)
         }
         case static_cast<uint8_t>(OpCode::OP_CALL): {
             uint8_t argCount = READ_BYTE();
+#ifdef TRYPILLIA_EMBEDDED
+            if (memoryLimit != 0 && !enforceMemoryLimit())
+                return runtimeError(haltMessage());
+#endif
             if (!executeCall(argCount))
                 return InterpretResult::INTERPRET_RUNTIME_ERROR;
             frame = &frames.back();

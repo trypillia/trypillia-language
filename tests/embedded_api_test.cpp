@@ -437,6 +437,77 @@ static void runBudgetTests()
     trypillia_vm_destroy(vm);
 }
 
+static void runMemoryTests()
+{
+    // A script that keeps everything it allocates is stopped by the memory limit.
+    {
+        trypillia_vm_t *vm = trypillia_vm_create();
+        assert(vm != nullptr);
+        trypillia_set_memory_limit(vm, 512 * 1024);
+        trypillia_status_t st = trypillia_eval(
+            vm, "let hog = []; while (true) { hog.push(\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" + \"y\"); }", "hog.try");
+        assert(st == TRYPILLIA_ERR_OUT_OF_MEMORY);
+        assert(std::strstr(trypillia_last_error(vm), "Out of memory") != nullptr);
+        assert(trypillia_heap_estimate(vm) > 0);
+
+        // The VM stays usable: dropping the hog frees the heap again.
+        assert(trypillia_eval(vm, "hog = nil;", "drop.try") == TRYPILLIA_OK);
+        trypillia_gc_collect(vm);
+        assert(trypillia_heap_estimate(vm) < 512 * 1024);
+        trypillia_vm_destroy(vm);
+    }
+
+    // Garbage is reclaimed instead of tripping the limit.
+    {
+        trypillia_vm_t *vm = trypillia_vm_create();
+        assert(vm != nullptr);
+        trypillia_set_memory_limit(vm, 400 * 1024);
+        const char *churn = "fn churn() { for (let i = 0; i < 20000; i++) { let s = \"a\" + \"b\"; } return 1; } churn();";
+        assert(trypillia_eval(vm, churn, "churn.try") == TRYPILLIA_OK);
+        trypillia_vm_destroy(vm);
+    }
+
+    // Recursion allocating live objects is also bounded (checked on calls, not only loops).
+    {
+        trypillia_vm_t *vm = trypillia_vm_create();
+        assert(vm != nullptr);
+        trypillia_set_memory_limit(vm, 512 * 1024);
+        const char *deep = "fn grow(n) { let keep = [n]; return grow(n + 1); } grow(0);";
+        trypillia_status_t st = trypillia_eval(vm, deep, "deep.try");
+        assert(st == TRYPILLIA_ERR_RUNTIME || st == TRYPILLIA_ERR_OUT_OF_MEMORY);
+        trypillia_vm_destroy(vm);
+    }
+
+    // File.read honours half of the memory budget.
+    {
+        const char *path = "/tmp/trypillia_embedded_big_file.txt";
+        FILE *fp = std::fopen(path, "wb");
+        assert(fp != nullptr);
+        std::string blob(300000, 'a');
+        std::fwrite(blob.data(), 1, blob.size(), fp);
+        std::fclose(fp);
+
+        std::string script = std::string("let f = File.open(\"") + path +
+                             "\", \"r\").unwrap(); let r = f.read(); print(\"read_ok\", r.isOk);";
+
+        trypillia_vm_t *limited = trypillia_vm_create();
+        std::vector<std::string> out;
+        trypillia_set_print_callback(limited, testPrintCallback, &out);
+        trypillia_set_memory_limit(limited, 400 * 1024);
+        assert(trypillia_eval(limited, script.c_str(), "read_limited.try") == TRYPILLIA_OK);
+        assert(out.size() == 1 && out[0] == "read_ok false");
+        trypillia_vm_destroy(limited);
+
+        trypillia_vm_t *open = trypillia_vm_create();
+        out.clear();
+        trypillia_set_print_callback(open, testPrintCallback, &out);
+        assert(trypillia_eval(open, script.c_str(), "read_open.try") == TRYPILLIA_OK);
+        assert(out.size() == 1 && out[0] == "read_ok true");
+        trypillia_vm_destroy(open);
+        std::remove(path);
+    }
+}
+
 int main()
 {
     // 1. Core language features: closures, recursion, classes, lists, maps, Math, JSON, String, Random, Promise
@@ -639,6 +710,7 @@ int main()
     }
 
     runBudgetTests();
+    runMemoryTests();
 
     std::printf("embedded_api_test passed!\n");
     return 0;
