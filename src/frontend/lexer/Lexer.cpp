@@ -584,7 +584,7 @@ Token Lexer::scanToken()
 
     // Other token types would be handled here
 
-    return {TokenType::UNKNOWN, std::string(1, c), line};
+    return {TokenType::UNKNOWN, std::string(1, c), line, startColumn};
 }
 
 std::string tokenTypeToString(TokenType type)
