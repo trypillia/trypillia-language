@@ -2,8 +2,8 @@
 
 #include "../memory/GC.h"
 
-#include <csetjmp>
 #ifndef TRYPILLIA_EMBEDDED
+#include <csetjmp>
 #ifdef _WIN32
 #include <malloc.h>
 #include <windows.h>
@@ -12,16 +12,15 @@
 #endif
 #include <csignal>
 #include <mutex>
-#endif
 
 struct JmpBufHolder
 {
     jmp_buf buf;
 };
+#endif
 
 #ifdef TRYPILLIA_EMBEDDED
 VM *currentVM = nullptr;
-static JmpBufHolder *stackOverflowJmpBuf = nullptr;
 #else
 thread_local VM *currentVM = nullptr;
 static thread_local JmpBufHolder *stackOverflowJmpBuf = nullptr;
@@ -210,12 +209,7 @@ void VM::push(VMValue value)
 {
 #ifdef TRYPILLIA_EMBEDDED
     if (stackTop >= stack + STACK_MAX)
-    {
-        if (stackOverflowJmpBuf)
-            longjmp(stackOverflowJmpBuf->buf, 1);
-        runtimeError("Stack overflow.");
-        return;
-    }
+        throw VMStackOverflowException{};
 #endif
     *stackTop++ = value;
 }
@@ -333,16 +327,16 @@ InterpretResult VM::interpret(ObjFunction *function)
 
 InterpretResult VM::runtimeError(const std::string &message)
 {
-    if (catchJumpEnabled)
-    {
-        longjmp(catchJmpBuf, 1);
-    }
 #ifdef TRYPILLIA_EMBEDDED
     // Keep the first error of a run: nested runs (callbacks, constructors) may report again while
     // the failure propagates outwards.
     if (lastRuntimeError.empty())
         lastRuntimeError = "Panic: " + message + "\n" + buildTraceback();
 #else
+    if (catchJumpEnabled)
+    {
+        longjmp(catchJmpBuf, 1);
+    }
     if (!suppressRuntimeErrors)
     {
         std::cerr << "\n ૮ ˶ᵔ ᵕ ᵔ˶ ა \n / づ 📝 ♡ \n\n";
@@ -386,6 +380,10 @@ InterpretResult VM::run(int targetFrameDepth)
 {
     CallFrame *frame = &frames.back();
 
+#ifdef TRYPILLIA_EMBEDDED
+    try
+    {
+#else
     JmpBufHolder holder;
     stackOverflowJmpBuf = &holder;
     if (setjmp(holder.buf) != 0)
@@ -394,6 +392,7 @@ InterpretResult VM::run(int targetFrameDepth)
         jitClosure = nullptr;
         return runtimeError("Stack overflow.");
     }
+#endif
 
     for (;;)
     {
@@ -403,7 +402,6 @@ InterpretResult VM::run(int targetFrameDepth)
             stepCounter = 0;
             if (!checkExecutionBudget())
             {
-                stackOverflowJmpBuf = nullptr;
                 return runtimeError(haltMessage());
             }
         }
@@ -1094,6 +1092,14 @@ InterpretResult VM::run(int targetFrameDepth)
             return runtimeError(std::string("Unknown opcode"));
         }
     }
+#ifdef TRYPILLIA_EMBEDDED
+    }
+    catch (const VMStackOverflowException &)
+    {
+        jitClosure = nullptr;
+        return runtimeError("Stack overflow.");
+    }
+#endif
 }
 
 #undef READ_BYTE

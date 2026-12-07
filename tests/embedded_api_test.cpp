@@ -700,6 +700,71 @@ static void runCallAndGlobalTests()
 }
 #endif // !TRYPILLIA_EMBEDDED_NO_COMPILER
 
+struct UnwindState
+{
+    int depth = 0;
+    int dtorRuns = 0;
+};
+
+static trypillia_val_t nativeRaiiStep(trypillia_vm_t *vm, int argc, const trypillia_val_t *argv, void *userData)
+{
+    (void)argc;
+    (void)argv;
+    auto *st = static_cast<UnwindState *>(userData);
+    struct Guard
+    {
+        int *dtors;
+        std::string scratch;
+        ~Guard() { ++(*dtors); }
+    } guard{&st->dtorRuns, "raii-frame"};
+
+    st->depth++;
+    trypillia_status_t status = trypillia_call(vm, "viaNative", 0, nullptr, nullptr);
+    return trypillia_val_number(static_cast<double>(status));
+}
+
+static void runStackUnwindTests()
+{
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+
+    // 1. Real VM value-stack overflow (1024 slots before 256 frames) reports Stack overflow.
+    const char *heavyStack = R"(
+        fn fillStack(n) {
+            let a = n; let b = n; let c = n; let d = n;
+            let e = n; let f = n; let g = n; let h = n;
+            return fillStack(n + 1) + a + b + c + d + e + f + g + h;
+        }
+        fillStack(0);
+    )";
+    assert(trypillia_eval(vm, heavyStack, "heavy.try") == TRYPILLIA_ERR_RUNTIME);
+    assert(std::string(trypillia_last_error(vm)).find("Panic: Stack overflow.") == 0);
+
+    // 2. Re-entrant native + script recursion unwinds all C++ RAII frames cleanly on overflow.
+    UnwindState st;
+    assert(trypillia_register_native(vm, "raii_step", 0, nativeRaiiStep, &st) == TRYPILLIA_OK);
+    const char *reentrant = R"(
+        fn viaNative() {
+            let a = 1; let b = 2; let c = 3; let d = 4;
+            let e = 5; let f = 6; let g = 7; let h = 8;
+            let r = raii_step();
+            return r + a + b + c + d + e + f + g + h;
+        }
+    )";
+    assert(trypillia_eval(vm, reentrant, "reentrant.try") == TRYPILLIA_OK);
+    trypillia_val_t out = trypillia_val_nil();
+    assert(trypillia_call(vm, "viaNative", 0, nullptr, &out) == TRYPILLIA_OK);
+    assert(st.depth > 10);
+    assert(st.dtorRuns == st.depth);
+
+    // VM remains intact and usable afterwards.
+    assert(trypillia_eval(vm, "let ok = 123;", "after_unwind.try") == TRYPILLIA_OK);
+    trypillia_val_t g = trypillia_val_nil();
+    assert(trypillia_get_global(vm, "ok", &g) == TRYPILLIA_OK && g.as.number == 123.0);
+
+    trypillia_vm_destroy(vm);
+}
+
 int main()
 {
 #ifdef TRYPILLIA_EMBEDDED_NO_COMPILER
@@ -909,6 +974,7 @@ int main()
     runMemoryTests();
     runErrorTests();
     runCallAndGlobalTests();
+    runStackUnwindTests();
 #endif
 
     std::printf("embedded_api_test passed!\n");

@@ -1,11 +1,11 @@
 #ifndef TRYPILLIA_VM_H
 #define TRYPILLIA_VM_H
 
-#include <csetjmp>
 #include <cstdint>
 #ifdef TRYPILLIA_EMBEDDED
 #include <atomic>
 #else
+#include <csetjmp>
 #include <csignal>
 #endif
 #include <string>
@@ -94,10 +94,12 @@ class VM
 
     bool suppressRuntimeErrors = false;
     bool collectCoverage = false;
+#ifndef TRYPILLIA_EMBEDDED
     jmp_buf assertJmpBuf;
     bool assertJumpEnabled = false;
     jmp_buf catchJmpBuf;
     bool catchJumpEnabled = false;
+#endif
 
     struct PromiseMicrotask
     {
@@ -154,5 +156,11 @@ class VM
     std::string lastRuntimeError;
 #endif
 };
+
+#ifdef TRYPILLIA_EMBEDDED
+struct VMStackOverflowException
+{
+};
+#endif
 
 #endif // TRYPILLIA_VM_H

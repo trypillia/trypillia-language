@@ -305,6 +305,11 @@ bool VM::executeCall(uint8_t argCount)
                          std::to_string(argCount) + ".");
             return false;
         }
+#ifdef TRYPILLIA_EMBEDDED
+        VMValue result = native->function(argCount, stack + (stackTop - stack) - argCount);
+        stackTop -= argCount + 1;
+        push(result);
+#else
         jmp_buf prevAssertJmpBuf;
         bool prevAssertJumpEnabled = assertJumpEnabled;
         if (prevAssertJumpEnabled)
@@ -335,6 +340,7 @@ bool VM::executeCall(uint8_t argCount)
             }
             return false;
         }
+#endif
     }
     else if (callee.isClass())
     {

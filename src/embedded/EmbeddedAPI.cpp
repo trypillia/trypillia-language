@@ -516,6 +516,14 @@ trypillia_status_t trypillia_call(trypillia_vm_t *vm, const char *name, int argc
                 *out_result = vmValueToCVal(vm, ret);
             return TRYPILLIA_OK;
         }
+        catch (const VMStackOverflowException &)
+        {
+            vm->vm.closeUpvalues(savedStackTop);
+            vm->vm.frames.resize(static_cast<size_t>(initialFrameCount));
+            vm->vm.stackTop = savedStackTop;
+            vm->lastError = "Panic: Stack overflow.";
+            return TRYPILLIA_ERR_RUNTIME;
+        }
         catch (const std::bad_alloc &)
         {
             vm->vm.closeUpvalues(savedStackTop);
@@ -547,6 +555,12 @@ trypillia_status_t trypillia_call(trypillia_vm_t *vm, const char *name, int argc
             if (out_result)
                 *out_result = vmValueToCVal(vm, ret);
             return TRYPILLIA_OK;
+        }
+        catch (const VMStackOverflowException &)
+        {
+            vm->vm.stackTop = savedStackTop;
+            vm->lastError = "Panic: Stack overflow.";
+            return TRYPILLIA_ERR_RUNTIME;
         }
         catch (const std::bad_alloc &)
         {
