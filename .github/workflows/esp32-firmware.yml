@@ -33,7 +33,10 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Configure and build ESP-IDF firmware
+        shell: bash
         run: |
+          source "${IDF_PATH:-/opt/esp/idf}/export.sh"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cd esp32/firmware
           idf.py set-target "${{ matrix.target }}"
           idf.py build
