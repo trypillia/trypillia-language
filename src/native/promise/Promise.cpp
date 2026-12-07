@@ -115,14 +115,6 @@ static VMValue resolveStaticNative(int argCount, VMValue *args)
     return VMValue(promise);
 }
 
-static VMValue rejectStaticNative(int argCount, VMValue *args)
-{
-    auto *promise = new ObjPromise();
-    promise->value = argCount >= 1 ? args[0] : VMValue(nullptr);
-    promise->resolved = true;
-    return VMValue(promise);
-}
-
 static VMValue promiseConstructor(int argCount, VMValue *args)
 {
     VM *vm = currentVM;
