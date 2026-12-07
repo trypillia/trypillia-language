@@ -255,23 +255,19 @@ trypillia_vm_t *trypillia_vm_create(void)
 
 void trypillia_vm_destroy(trypillia_vm_t *vm)
 {
-    if (!vm)
-        return;
-    StdLib::Core::setPrintCallback(nullptr, nullptr);
-    StdLib::Net::setTransport(nullptr);
     delete vm;
 }
 
 void trypillia_set_print_callback(trypillia_vm_t *vm, trypillia_print_fn cb, void *user_data)
 {
-    (void)vm;
-    StdLib::Core::setPrintCallback(cb, user_data);
+    if (vm)
+        StdLib::Core::setPrintCallback(&vm->vm, cb, user_data);
 }
 
 void trypillia_set_net_transport(trypillia_vm_t *vm, const trypillia_net_transport_t *transport)
 {
-    (void)vm;
-    StdLib::Net::setTransport(transport);
+    if (vm)
+        StdLib::Net::setTransport(&vm->vm, transport);
 }
 
 void trypillia_set_step_hook(trypillia_vm_t *vm, trypillia_step_fn fn, uint32_t interval, void *user_data)

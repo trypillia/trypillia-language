@@ -4,6 +4,7 @@
 #include <cstdint>
 #ifdef TRYPILLIA_EMBEDDED
 #include <atomic>
+#include "trypillia_embedded.h"
 #else
 #include <csetjmp>
 #include <csignal>
@@ -154,7 +155,14 @@ class VM
     // Text of the first runtime error of the current run ("Panic: ..." plus traceback). The
     // embedded VM keeps it here instead of writing to stderr so hosts can surface it.
     std::string lastRuntimeError;
+
+    trypillia_net_transport_t netTransport = {};
+    bool hasNetTransport = false;
 #endif
+
+    using PrintCallback = void (*)(const char *text, void *userData);
+    PrintCallback printCallback = nullptr;
+    void *printUserData = nullptr;
 };
 
 #ifdef TRYPILLIA_EMBEDDED

@@ -31,20 +31,24 @@ namespace StdLib
 namespace Net
 {
 
-static trypillia_net_transport_t gCustomTransport = {};
-static bool gHasCustomTransport = false;
-
-void setTransport(const trypillia_net_transport *transport)
+static const trypillia_net_transport_t *activeTransport()
 {
+    return (currentVM && currentVM->hasNetTransport) ? &currentVM->netTransport : nullptr;
+}
+
+void setTransport(VM *vm, const trypillia_net_transport *transport)
+{
+    if (!vm)
+        return;
     if (transport)
     {
-        gCustomTransport = *transport;
-        gHasCustomTransport = true;
+        vm->netTransport = *transport;
+        vm->hasNetTransport = true;
     }
     else
     {
-        std::memset(&gCustomTransport, 0, sizeof(gCustomTransport));
-        gHasCustomTransport = false;
+        std::memset(&vm->netTransport, 0, sizeof(vm->netTransport));
+        vm->hasNetTransport = false;
     }
 }
 
@@ -164,14 +168,14 @@ static esp_err_t espHttpEventHandler(esp_http_client_event_t *evt)
 static bool performHttpRequest(const std::string &method, const std::string &url, const std::string &body,
                                std::string &outBody, std::string &errMsg)
 {
-    if (gHasCustomTransport && gCustomTransport.http_request)
+    if (const auto *tx = activeTransport(); tx && tx->http_request)
     {
         std::vector<char> outBuf(16384);
         size_t outLen = 0;
         char errBuf[256] = {0};
-        int rc = gCustomTransport.http_request(method.c_str(), url.c_str(), body.c_str(), outBuf.data(),
-                                               outBuf.size(), &outLen, errBuf, sizeof(errBuf),
-                                               gCustomTransport.user_data);
+        int rc = tx->http_request(method.c_str(), url.c_str(), body.c_str(), outBuf.data(),
+                                  outBuf.size(), &outLen, errBuf, sizeof(errBuf),
+                                  tx->user_data);
         if (rc != 0)
         {
             errMsg = errBuf[0] ? std::string(errBuf) : "HTTP transport error";
@@ -314,6 +318,8 @@ struct SocketData
     int fd = -1;
     void *customHandle = nullptr;
     bool isCustom = false;
+    void (*tcpClose)(void *handle, void *user_data) = nullptr;
+    void *tcpUserData = nullptr;
 };
 
 static void closeSocketData(SocketData *data)
@@ -322,11 +328,13 @@ static void closeSocketData(SocketData *data)
         return;
     if (data->isCustom)
     {
-        if (data->customHandle && gHasCustomTransport && gCustomTransport.tcp_close)
+        if (data->customHandle && data->tcpClose)
         {
-            gCustomTransport.tcp_close(data->customHandle, gCustomTransport.user_data);
+            data->tcpClose(data->customHandle, data->tcpUserData);
         }
         data->customHandle = nullptr;
+        data->tcpClose = nullptr;
+        data->tcpUserData = nullptr;
         data->isCustom = false;
     }
 #if defined(TRYPILLIA_EMBEDDED_HAS_BSD_SOCKETS)
@@ -357,11 +365,10 @@ static VMValue socketConnect(int argCount, VMValue *args)
     int port = static_cast<int>(args[1].asNumber());
     auto *data = new SocketData();
 
-    if (gHasCustomTransport && gCustomTransport.tcp_connect)
+    if (const auto *tx = activeTransport(); tx && tx->tcp_connect)
     {
         char errBuf[256] = {0};
-        void *handle = gCustomTransport.tcp_connect(host.c_str(), port, errBuf, sizeof(errBuf),
-                                                    gCustomTransport.user_data);
+        void *handle = tx->tcp_connect(host.c_str(), port, errBuf, sizeof(errBuf), tx->user_data);
         if (!handle)
         {
             delete data;
@@ -369,6 +376,8 @@ static VMValue socketConnect(int argCount, VMValue *args)
         }
         data->customHandle = handle;
         data->isCustom = true;
+        data->tcpClose = tx->tcp_close;
+        data->tcpUserData = tx->user_data;
     }
 #if defined(TRYPILLIA_EMBEDDED_HAS_BSD_SOCKETS)
     else
@@ -404,10 +413,10 @@ static VMValue socketListen(int argCount, VMValue *args)
     int port = static_cast<int>(args[0].asNumber());
     auto *data = new SocketData();
 
-    if (gHasCustomTransport && gCustomTransport.tcp_listen)
+    if (const auto *tx = activeTransport(); tx && tx->tcp_listen)
     {
         char errBuf[256] = {0};
-        void *handle = gCustomTransport.tcp_listen(port, errBuf, sizeof(errBuf), gCustomTransport.user_data);
+        void *handle = tx->tcp_listen(port, errBuf, sizeof(errBuf), tx->user_data);
         if (!handle)
         {
             delete data;
@@ -415,6 +424,8 @@ static VMValue socketListen(int argCount, VMValue *args)
         }
         data->customHandle = handle;
         data->isCustom = true;
+        data->tcpClose = tx->tcp_close;
+        data->tcpUserData = tx->user_data;
     }
 #if defined(TRYPILLIA_EMBEDDED_HAS_BSD_SOCKETS)
     else
@@ -469,12 +480,13 @@ static VMValue socketAccept(int argCount, VMValue *args)
     auto *clientData = new SocketData();
     if (data->isCustom)
     {
-        if (!data->customHandle || !gHasCustomTransport || !gCustomTransport.tcp_accept)
+        const auto *tx = activeTransport();
+        if (!data->customHandle || !tx || !tx->tcp_accept)
         {
             delete clientData;
             return nullptr;
         }
-        void *clientHandle = gCustomTransport.tcp_accept(data->customHandle, gCustomTransport.user_data);
+        void *clientHandle = tx->tcp_accept(data->customHandle, tx->user_data);
         if (!clientHandle)
         {
             delete clientData;
@@ -482,6 +494,8 @@ static VMValue socketAccept(int argCount, VMValue *args)
         }
         clientData->customHandle = clientHandle;
         clientData->isCustom = true;
+        clientData->tcpClose = tx->tcp_close;
+        clientData->tcpUserData = tx->user_data;
     }
 #if defined(TRYPILLIA_EMBEDDED_HAS_BSD_SOCKETS)
     else if (data->fd >= 0)
@@ -520,10 +534,10 @@ static VMValue socketSend(int argCount, VMValue *args)
     std::string payload = args[0].asString()->flatten();
     if (data->isCustom)
     {
-        if (!data->customHandle || !gHasCustomTransport || !gCustomTransport.tcp_send)
+        const auto *tx = activeTransport();
+        if (!data->customHandle || !tx || !tx->tcp_send)
             return makeResultErr(currentVM, "Socket send unavailable");
-        int n = gCustomTransport.tcp_send(data->customHandle, payload.c_str(), payload.length(),
-                                          gCustomTransport.user_data);
+        int n = tx->tcp_send(data->customHandle, payload.c_str(), payload.length(), tx->user_data);
         return makeResultOk(currentVM, n >= 0);
     }
 #if defined(TRYPILLIA_EMBEDDED_HAS_BSD_SOCKETS)
@@ -559,9 +573,10 @@ static VMValue socketRecv(int argCount, VMValue *args)
     int ret = -1;
     if (data->isCustom)
     {
-        if (!data->customHandle || !gHasCustomTransport || !gCustomTransport.tcp_recv)
+        const auto *tx = activeTransport();
+        if (!data->customHandle || !tx || !tx->tcp_recv)
             return makeResultErr(currentVM, "Socket recv unavailable");
-        ret = gCustomTransport.tcp_recv(data->customHandle, &buf[0], buf.size(), gCustomTransport.user_data);
+        ret = tx->tcp_recv(data->customHandle, &buf[0], buf.size(), tx->user_data);
     }
 #if defined(TRYPILLIA_EMBEDDED_HAS_BSD_SOCKETS)
     else if (data->fd >= 0)

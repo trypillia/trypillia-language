@@ -15,7 +15,7 @@ namespace StdLib
 namespace Net
 {
 #ifdef TRYPILLIA_EMBEDDED
-void setTransport(const trypillia_net_transport *transport);
+void setTransport(VM *vm, const trypillia_net_transport *transport);
 #endif
 void registerAll(VM *vm);
 #ifndef TRYPILLIA_EMBEDDED_NO_COMPILER

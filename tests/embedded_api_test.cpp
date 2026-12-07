@@ -698,7 +698,6 @@ static void runCallAndGlobalTests()
 
     trypillia_vm_destroy(vm);
 }
-#endif // !TRYPILLIA_EMBEDDED_NO_COMPILER
 
 struct UnwindState
 {
@@ -764,6 +763,51 @@ static void runStackUnwindTests()
 
     trypillia_vm_destroy(vm);
 }
+
+static void runMultiVmIsolationTests()
+{
+    trypillia_vm_t *vmA = trypillia_vm_create();
+    trypillia_vm_t *vmB = trypillia_vm_create();
+    assert(vmA != nullptr && vmB != nullptr);
+
+    std::vector<std::string> outA;
+    std::vector<std::string> outB;
+    trypillia_set_print_callback(vmA, testPrintCallback, &outA);
+    trypillia_set_print_callback(vmB, testPrintCallback, &outB);
+
+    MockHttpCapture capA;
+    trypillia_net_transport_t txA = {};
+    txA.http_request = mockHttpRequest;
+    txA.user_data = &capA;
+    trypillia_set_net_transport(vmA, &txA);
+
+    MockHttpCapture capB;
+    trypillia_net_transport_t txB = {};
+    txB.http_request = mockHttpRequest;
+    txB.user_data = &capB;
+    trypillia_set_net_transport(vmB, &txB);
+
+    assert(trypillia_eval(vmA, "let r = Http.get(\"https://a.local/x\"); print(\"A\", r.unwrap());", "a.try") ==
+           TRYPILLIA_OK);
+    assert(trypillia_eval(vmB, "let r = Http.get(\"https://b.local/y\"); print(\"B\", r.unwrap());", "b.try") ==
+           TRYPILLIA_OK);
+
+    assert(outA.size() == 1 && outA[0] == "A mock:GET:https://a.local/x:");
+    assert(outB.size() == 1 && outB[0] == "B mock:GET:https://b.local/y:");
+    assert(capA.lastUrl == "https://a.local/x");
+    assert(capB.lastUrl == "https://b.local/y");
+
+    // Destroying vmA must not clear vmB's print callback or net transport.
+    trypillia_vm_destroy(vmA);
+
+    assert(trypillia_eval(vmB, "let r2 = Http.get(\"https://b.local/z\"); print(\"B2\", r2.unwrap());", "b2.try") ==
+           TRYPILLIA_OK);
+    assert(outB.size() == 2 && outB[1] == "B2 mock:GET:https://b.local/z:");
+    assert(capB.lastUrl == "https://b.local/z");
+
+    trypillia_vm_destroy(vmB);
+}
+#endif // !TRYPILLIA_EMBEDDED_NO_COMPILER
 
 int main()
 {
@@ -975,6 +1019,7 @@ int main()
     runErrorTests();
     runCallAndGlobalTests();
     runStackUnwindTests();
+    runMultiVmIsolationTests();
 #endif
 
     std::printf("embedded_api_test passed!\n");

@@ -22,6 +22,14 @@ void setPrintCallback(PrintCallback cb, void *userData)
     gPrintUserData = userData;
 }
 
+void setPrintCallback(VM *vm, PrintCallback cb, void *userData)
+{
+    if (!vm)
+        return;
+    vm->printCallback = cb;
+    vm->printUserData = userData;
+}
+
 static std::string stringify(const VMValue &val, bool inContainer = false)
 {
     if (val.isNumber())
@@ -116,7 +124,11 @@ static VMValue printNative(int argCount, VMValue *args)
         if (i < argCount - 1)
             line += " ";
     }
-    if (gPrintCallback)
+    if (currentVM && currentVM->printCallback)
+    {
+        currentVM->printCallback(line.c_str(), currentVM->printUserData);
+    }
+    else if (gPrintCallback)
     {
         gPrintCallback(line.c_str(), gPrintUserData);
     }
