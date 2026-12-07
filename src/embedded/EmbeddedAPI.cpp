@@ -38,6 +38,7 @@ struct trypillia_vm
     VM vm;
     std::string lastError;
     std::string returnStringBuf;
+    std::vector<uint8_t> returnBytesBuf;
     std::vector<std::unique_ptr<NativeBinding>> bindings;
     trypillia_step_fn stepFn = nullptr;
     void *stepUserData = nullptr;
@@ -47,6 +48,28 @@ struct trypillia_vm
 
 namespace
 {
+bool extractByteList(const VMValue &val, std::vector<uint8_t> &out)
+{
+    if (!val.isList())
+        return false;
+    auto *list = val.asList();
+    out.clear();
+    out.reserve(list->elements.size());
+    for (const auto &el : list->elements)
+    {
+        if (!el.isNumber())
+            return false;
+        double d = el.asNumber();
+        if (d < 0.0 || d > 255.0)
+            return false;
+        uint8_t b = static_cast<uint8_t>(d);
+        if (static_cast<double>(b) != d)
+            return false;
+        out.push_back(b);
+    }
+    return true;
+}
+
 VMValue cValToVMValue(const trypillia_val_t &val)
 {
     switch (val.type)
@@ -57,6 +80,18 @@ VMValue cValToVMValue(const trypillia_val_t &val)
         return VMValue(val.as.number);
     case TRYPILLIA_VAL_STRING:
         return val.as.string ? VMValue(std::string(val.as.string)) : VMValue(std::string(""));
+    case TRYPILLIA_VAL_BYTES: {
+        std::vector<VMValue> elems;
+        if (val.as.bytes.data && val.as.bytes.len > 0)
+        {
+            elems.reserve(val.as.bytes.len);
+            for (size_t i = 0; i < val.as.bytes.len; ++i)
+            {
+                elems.push_back(VMValue(static_cast<double>(val.as.bytes.data[i])));
+            }
+        }
+        return VMValue(new ObjList(elems));
+    }
     case TRYPILLIA_VAL_NIL:
     default:
         return VMValue(nullptr);
@@ -74,6 +109,10 @@ trypillia_val_t vmValueToCVal(trypillia_vm_t *vm, const VMValue &val)
         vm->returnStringBuf = val.asString()->flatten();
         return trypillia_val_string(vm->returnStringBuf.c_str());
     }
+    if (extractByteList(val, vm->returnBytesBuf))
+    {
+        return trypillia_val_bytes(vm->returnBytesBuf.data(), vm->returnBytesBuf.size());
+    }
     return trypillia_val_nil();
 }
 
@@ -88,17 +127,14 @@ VMValue nativeTrampoline(int argCount, VMValue *args)
         return nullptr;
 
     std::vector<std::string> ownedStrings;
+    std::vector<std::vector<uint8_t>> ownedBytes;
+    if (argCount > 0)
+    {
+        ownedStrings.reserve(static_cast<size_t>(argCount));
+        ownedBytes.reserve(static_cast<size_t>(argCount));
+    }
     std::vector<trypillia_val_t> cArgs(static_cast<size_t>(argCount > 0 ? argCount : 0));
 
-    for (int i = 0; i < argCount; ++i)
-    {
-        if (args[i].isString())
-        {
-            ownedStrings.push_back(args[i].asString()->flatten());
-        }
-    }
-
-    size_t strIdx = 0;
     for (int i = 0; i < argCount; ++i)
     {
         const VMValue &arg = args[i];
@@ -112,7 +148,21 @@ VMValue nativeTrampoline(int argCount, VMValue *args)
         }
         else if (arg.isString())
         {
-            cArgs[i] = trypillia_val_string(ownedStrings[strIdx++].c_str());
+            ownedStrings.push_back(arg.asString()->flatten());
+            cArgs[i] = trypillia_val_string(ownedStrings.back().c_str());
+        }
+        else if (arg.isList())
+        {
+            std::vector<uint8_t> tmp;
+            if (extractByteList(arg, tmp))
+            {
+                ownedBytes.push_back(std::move(tmp));
+                cArgs[i] = trypillia_val_bytes(ownedBytes.back().data(), ownedBytes.back().size());
+            }
+            else
+            {
+                cArgs[i] = trypillia_val_nil();
+            }
         }
         else
         {

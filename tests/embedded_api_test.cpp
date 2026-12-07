@@ -981,6 +981,64 @@ static void runModuleAndOopTests()
     trypillia_free_bytecode(bcData);
     trypillia_vm_destroy(vmNoLoader);
 }
+
+static trypillia_val_t nativeXorBytes(trypillia_vm_t *, int argc, const trypillia_val_t *argv, void *userData)
+{
+    auto *outBuf = static_cast<std::vector<uint8_t> *>(userData);
+    outBuf->clear();
+    if (argc != 1 || argv[0].type != TRYPILLIA_VAL_BYTES)
+        return trypillia_val_nil();
+    for (size_t i = 0; i < argv[0].as.bytes.len; ++i)
+    {
+        outBuf->push_back(static_cast<uint8_t>(argv[0].as.bytes.data[i] ^ 0x55));
+    }
+    return trypillia_val_bytes(outBuf->data(), outBuf->size());
+}
+
+static void runBytesTests()
+{
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+    std::vector<uint8_t> scratch;
+    trypillia_register_native(vm, "xor_bytes", 1, nativeXorBytes, &scratch);
+
+    std::vector<std::string> printed;
+    trypillia_set_print_callback(vm, testPrintCallback, &printed);
+
+    const char *src = R"(
+        let raw = [0, 127, 255, 16];
+        let xored = xor_bytes(raw);
+        let empty = xor_bytes([]);
+        let notBytes = xor_bytes([256]);
+        print("bytes", xored.length(), xored[0], xored[1], xored[2], xored[3], empty.length(), notBytes);
+        fn makePacket() {
+            return [0, 170, 255];
+        }
+        let gPkt = [1, 2, 0, 3];
+    )";
+    assert(trypillia_eval(vm, src, "bytes.try") == TRYPILLIA_OK);
+    assert(printed.size() == 1);
+    assert(printed[0] == "bytes 4 85 42 170 69 0 nil");
+
+    trypillia_val_t res{};
+    assert(trypillia_call(vm, "makePacket", 0, nullptr, &res) == TRYPILLIA_OK);
+    assert(res.type == TRYPILLIA_VAL_BYTES && res.as.bytes.len == 3);
+    assert(res.as.bytes.data[0] == 0 && res.as.bytes.data[1] == 170 && res.as.bytes.data[2] == 255);
+
+    trypillia_val_t gval{};
+    assert(trypillia_get_global(vm, "gPkt", &gval) == TRYPILLIA_OK);
+    assert(gval.type == TRYPILLIA_VAL_BYTES && gval.as.bytes.len == 4);
+    assert(gval.as.bytes.data[0] == 1 && gval.as.bytes.data[1] == 2 && gval.as.bytes.data[2] == 0 &&
+           gval.as.bytes.data[3] == 3);
+
+    const uint8_t inRaw[3] = {0x00, 0x42, 0xff};
+    assert(trypillia_set_global(vm, "fromHost", trypillia_val_bytes(inRaw, 3)) == TRYPILLIA_OK);
+    assert(trypillia_eval(vm, "print(\"host\", fromHost.length(), fromHost[0], fromHost[1], fromHost[2]);",
+                          "bytes2.try") == TRYPILLIA_OK);
+    assert(printed.size() == 2 && printed[1] == "host 3 0 66 255");
+
+    trypillia_vm_destroy(vm);
+}
 #endif // !TRYPILLIA_EMBEDDED_NO_COMPILER
 
 int main()
@@ -1196,6 +1254,7 @@ int main()
     runMultiVmIsolationTests();
     runSleepTests();
     runModuleAndOopTests();
+    runBytesTests();
 #endif
 
     std::printf("embedded_api_test passed!\n");

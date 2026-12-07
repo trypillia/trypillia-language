@@ -28,7 +28,8 @@ typedef enum trypillia_val_type
     TRYPILLIA_VAL_NIL = 0,
     TRYPILLIA_VAL_BOOL = 1,
     TRYPILLIA_VAL_NUMBER = 2,
-    TRYPILLIA_VAL_STRING = 3
+    TRYPILLIA_VAL_STRING = 3,
+    TRYPILLIA_VAL_BYTES = 4
 } trypillia_val_type_t;
 
 typedef struct trypillia_val
@@ -39,6 +40,11 @@ typedef struct trypillia_val
         int boolean;
         double number;
         const char *string;
+        struct
+        {
+            const uint8_t *data;
+            size_t len;
+        } bytes;
     } as;
 } trypillia_val_t;
 
@@ -71,6 +77,15 @@ static inline trypillia_val_t trypillia_val_string(const char *s)
     trypillia_val_t v;
     v.type = TRYPILLIA_VAL_STRING;
     v.as.string = s;
+    return v;
+}
+
+static inline trypillia_val_t trypillia_val_bytes(const uint8_t *data, size_t len)
+{
+    trypillia_val_t v;
+    v.type = TRYPILLIA_VAL_BYTES;
+    v.as.bytes.data = data;
+    v.as.bytes.len = len;
     return v;
 }
 
