@@ -64,6 +64,14 @@ if(TRYPILLIA_EMBEDDED)
         add_executable(trypillia-embedded-test tests/embedded_api_test.cpp)
         target_link_libraries(trypillia-embedded-test PRIVATE trypillia_embedded Threads::Threads)
         add_test(NAME trypillia_embedded_api COMMAND trypillia-embedded-test)
+
+        add_executable(trypillia-esp32-firmware-test
+            tests/esp32_firmware_test.cpp
+            esp32/firmware/main/FirmwareRuntime.cpp
+        )
+        target_include_directories(trypillia-esp32-firmware-test PRIVATE esp32/firmware/main)
+        target_link_libraries(trypillia-esp32-firmware-test PRIVATE trypillia_embedded Threads::Threads)
+        add_test(NAME trypillia_esp32_firmware COMMAND trypillia-esp32-firmware-test)
     endif()
     return()
 endif()

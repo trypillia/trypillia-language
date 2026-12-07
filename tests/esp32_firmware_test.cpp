@@ -1,0 +1,349 @@
+#include "FirmwareRuntime.h"
+
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <mutex>
+#include <string>
+#include <sys/stat.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+using trypillia::esp32::FirmwareConfig;
+using trypillia::esp32::FirmwareRuntime;
+
+namespace {
+
+// Valid 280-byte TRYB bytecode fixture (prints "rt_only 42").
+const uint8_t kPrecompiledBytecode[280] = {
+    0x54, 0x52, 0x59, 0x42, 0x01, 0x08, 0x00, 0x00, 0x00, 0x3c, 0x73, 0x63,
+    0x72, 0x69, 0x70, 0x74, 0x3e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x19, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x0a, 0x00, 0x01,
+    0x09, 0x00, 0x02, 0x00, 0x03, 0x09, 0x00, 0x01, 0x00, 0x04, 0x00, 0x05,
+    0x1f, 0x02, 0x1f, 0x02, 0x06, 0x03, 0x30, 0x19, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x04, 0x03, 0x00, 0x00, 0x00,
+    0x61, 0x64, 0x64, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x00, 0x07, 0x01, 0x07, 0x02, 0x0f, 0x30, 0x03, 0x30,
+    0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x03, 0x03, 0x00, 0x00, 0x00, 0x61, 0x64, 0x64,
+    0x03, 0x05, 0x00, 0x00, 0x00, 0x70, 0x72, 0x69, 0x6e, 0x74, 0x03, 0x07,
+    0x00, 0x00, 0x00, 0x72, 0x74, 0x5f, 0x6f, 0x6e, 0x6c, 0x79, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0x40, 0x02, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x37, 0x40
+};
+
+struct TempDir {
+    std::string path;
+
+    TempDir() {
+        char tmpl[] = "/tmp/tryp_fw_test_XXXXXX";
+        char *res = ::mkdtemp(tmpl);
+        assert(res != nullptr);
+        path = res;
+    }
+
+    ~TempDir() {
+        DIR *dir = ::opendir(path.c_str());
+        if (dir) {
+            while (struct dirent *ent = ::readdir(dir)) {
+                if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) {
+                    continue;
+                }
+                std::string full = path + "/" + ent->d_name;
+                std::remove(full.c_str());
+            }
+            ::closedir(dir);
+        }
+        ::rmdir(path.c_str());
+    }
+};
+
+std::string encodeBase64(const uint8_t *data, size_t len) {
+    static const char kTbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((len + 2) / 3) * 4);
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t b0 = data[i];
+        uint32_t b1 = (i + 1 < len) ? data[i + 1] : 0;
+        uint32_t b2 = (i + 2 < len) ? data[i + 2] : 0;
+        uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push_back(kTbl[(triple >> 18) & 0x3f]);
+        out.push_back(kTbl[(triple >> 12) & 0x3f]);
+        out.push_back((i + 1 < len) ? kTbl[(triple >> 6) & 0x3f] : '=');
+        out.push_back((i + 2 < len) ? kTbl[triple & 0x3f] : '=');
+    }
+    return out;
+}
+
+bool fileExists(const std::string &path) {
+    struct stat st{};
+    return ::stat(path.c_str(), &st) == 0;
+}
+
+void writeRawFile(const std::string &path, const uint8_t *data, size_t len) {
+    FILE *fp = std::fopen(path.c_str(), "wb");
+    assert(fp != nullptr);
+    if (len > 0) {
+        assert(std::fwrite(data, 1, len, fp) == len);
+    }
+    assert(std::fclose(fp) == 0);
+}
+
+std::string takeOutput(std::string &buf, std::mutex &mtx) {
+    std::lock_guard<std::mutex> lock(mtx);
+    std::string res = std::move(buf);
+    buf.clear();
+    return res;
+}
+
+void testUartProtocolAndFiles() {
+    TempDir tmp;
+    std::mutex outMtx;
+    std::string outBuf;
+    bool rebootCalled = false;
+
+    FirmwareConfig cfg;
+    cfg.fsRoot = tmp.path;
+    cfg.version = "1.2.3";
+    cfg.chip = "esp32s3";
+    cfg.writeSerial = [&](const char *d, size_t len) {
+        std::lock_guard<std::mutex> lock(outMtx);
+        outBuf.append(d, len);
+    };
+    cfg.rebootFn = [&]() { rebootCalled = true; };
+
+    FirmwareRuntime rt(cfg);
+
+    rt.handleLine("PING");
+    assert(takeOutput(outBuf, outMtx) == "PONG\n");
+
+    rt.handleLine("HELP");
+    std::string helpOut = takeOutput(outBuf, outMtx);
+    assert(helpOut.find("PUTB64") != std::string::npos);
+    assert(helpOut.find("OK\n") != std::string::npos);
+
+    rt.handleLine("INFO");
+    std::string infoOut = takeOutput(outBuf, outMtx);
+    assert(infoOut.rfind("OK {", 0) == 0);
+    assert(infoOut.find("\"version\":\"1.2.3\"") != std::string::npos);
+    assert(infoOut.find("\"chip\":\"esp32s3\"") != std::string::npos);
+    assert(infoOut.find("\"safe_mode\":false") != std::string::npos);
+#ifdef TRYPILLIA_EMBEDDED_NO_COMPILER
+    assert(infoOut.find("\"compiler\":false") != std::string::npos);
+#else
+    assert(infoOut.find("\"compiler\":true") != std::string::npos);
+#endif
+
+    // PUTB64 + PUTB64A + CAT + LS + RM
+    const std::string part1 = "hello ";
+    const std::string part2 = "esp32!";
+    rt.handleLine("PUTB64 note.txt " + encodeBase64(reinterpret_cast<const uint8_t *>(part1.data()), part1.size()));
+    assert(takeOutput(outBuf, outMtx) == "OK 6\n");
+
+    rt.handleLine("PUTB64A note.txt " + encodeBase64(reinterpret_cast<const uint8_t *>(part2.data()), part2.size()));
+    assert(takeOutput(outBuf, outMtx) == "OK 6\n");
+
+    rt.handleLine("CAT note.txt");
+    assert(takeOutput(outBuf, outMtx) == "OK 12\nhello esp32!\n");
+
+    // Raw binary PUT including 0x03 byte (must not trigger Ctrl+C while in raw mode)
+    const uint8_t rawPayload[5] = {0x00, 0x03, 0x41, 0xff, 0x0a};
+    const std::string putCmd = "PUT bin.dat 5\n";
+    rt.feedBytes(reinterpret_cast<const uint8_t *>(putCmd.data()), putCmd.size());
+    assert(takeOutput(outBuf, outMtx) == "READY\n");
+
+    rt.feedBytes(rawPayload, sizeof(rawPayload));
+    assert(takeOutput(outBuf, outMtx) == "OK 5\n");
+
+    rt.handleLine("CAT bin.dat");
+    std::string catBin = takeOutput(outBuf, outMtx);
+    std::string expectedCat = "OK 5\n" + std::string(reinterpret_cast<const char *>(rawPayload), 5) + "\n";
+    assert(catBin == expectedCat);
+
+    rt.handleLine("LS");
+    std::string lsOut = takeOutput(outBuf, outMtx);
+    assert(lsOut == "bin.dat 5\nnote.txt 12\nOK\n");
+
+    // Path traversal & invalid filename rejection
+    rt.handleLine("PUTB64 ../evil AA==");
+    assert(takeOutput(outBuf, outMtx) == "ERR invalid_filename\n");
+    rt.handleLine("CAT a/b");
+    assert(takeOutput(outBuf, outMtx) == "ERR invalid_filename\n");
+    rt.handleLine("RM a\\b");
+    assert(takeOutput(outBuf, outMtx) == "ERR invalid_filename\n");
+    rt.handleLine("PUTB64 .. AA==");
+    assert(takeOutput(outBuf, outMtx) == "ERR invalid_filename\n");
+    rt.handleLine("PUTB64 . AA==");
+    assert(takeOutput(outBuf, outMtx) == "ERR invalid_filename\n");
+    rt.handleLine("PUTB64 bad.txt !!!");
+    assert(takeOutput(outBuf, outMtx) == "ERR invalid_base64\n");
+
+    rt.handleLine("RM note.txt");
+    assert(takeOutput(outBuf, outMtx) == "OK\n");
+    rt.handleLine("RM note.txt");
+    assert(takeOutput(outBuf, outMtx) == "ERR not_found\n");
+
+    // GC and RESET
+    rt.handleLine("GC");
+    assert(takeOutput(outBuf, outMtx).rfind("OK ", 0) == 0);
+
+    rt.handleLine("RESET");
+    assert(takeOutput(outBuf, outMtx) == "OK\n");
+    assert(!rebootCalled);
+
+    rt.handleLine("RESET HARD");
+    assert(takeOutput(outBuf, outMtx) == "OK\n");
+    assert(rebootCalled);
+
+    rt.handleLine("NO_SUCH_CMD");
+    assert(takeOutput(outBuf, outMtx) == "ERR unknown_command\n");
+}
+
+void testAutostartAndSafeMode() {
+    TempDir tmp;
+    std::mutex outMtx;
+    std::string outBuf;
+
+    auto makeCfg = [&]() {
+        FirmwareConfig cfg;
+        cfg.fsRoot = tmp.path;
+        cfg.writeSerial = [&](const char *d, size_t len) {
+            std::lock_guard<std::mutex> lock(outMtx);
+            outBuf.append(d, len);
+        };
+        return cfg;
+    };
+
+    // 1. Precompiled main.tryb autostart + precedence over main.try
+    writeRawFile(tmp.path + "/main.tryb", kPrecompiledBytecode, sizeof(kPrecompiledBytecode));
+    const std::string badSource = "print(\"should_not_run\");";
+    writeRawFile(tmp.path + "/main.try",
+                 reinterpret_cast<const uint8_t *>(badSource.data()),
+                 badSource.size());
+
+    {
+        FirmwareRuntime rt(makeCfg());
+        bool ok = rt.bootAndRun(false);
+        assert(ok);
+        assert(!rt.isSafeMode());
+        assert(!fileExists(tmp.path + "/.boot_guard"));
+        std::string out = takeOutput(outBuf, outMtx);
+        assert(out.find("rt_only 42") != std::string::npos);
+        assert(out.find("should_not_run") == std::string::npos);
+    }
+
+    // 2. Pre-existing .boot_guard triggers safe mode and removes guard
+    const uint8_t guard = '1';
+    writeRawFile(tmp.path + "/.boot_guard", &guard, 1);
+    {
+        FirmwareRuntime rt(makeCfg());
+        bool ok = rt.bootAndRun(false);
+        assert(!ok);
+        assert(rt.isSafeMode());
+        assert(!fileExists(tmp.path + "/.boot_guard"));
+        std::string out = takeOutput(outBuf, outMtx);
+        assert(out.find("WARN safe_mode_active") != std::string::npos);
+        assert(out.find("rt_only") == std::string::npos);
+    }
+
+    // 3. Crash reset triggers safe mode cleanly
+    {
+        FirmwareRuntime rt(makeCfg());
+        bool ok = rt.bootAndRun(true);
+        assert(!ok);
+        assert(rt.isSafeMode());
+        std::string out = takeOutput(outBuf, outMtx);
+        assert(out.find("WARN safe_mode_active") != std::string::npos);
+        assert(out.find("rt_only") == std::string::npos);
+    }
+}
+
+void testEvalAndRun() {
+    TempDir tmp;
+    std::mutex outMtx;
+    std::string outBuf;
+
+    FirmwareConfig cfg;
+    cfg.fsRoot = tmp.path;
+    cfg.stepHookInterval = 128;
+    cfg.writeSerial = [&](const char *d, size_t len) {
+        std::lock_guard<std::mutex> lock(outMtx);
+        outBuf.append(d, len);
+    };
+
+    FirmwareRuntime rt(cfg);
+
+    // Bytecode upload + RUN works in both full and NO_COMPILER builds.
+    std::string b64 = encodeBase64(kPrecompiledBytecode, sizeof(kPrecompiledBytecode));
+    rt.handleLine("PUTB64 app.tryb " + b64);
+    assert(takeOutput(outBuf, outMtx) == "OK 280\n");
+
+    rt.handleLine("RUN app.tryb");
+    std::string runOut = takeOutput(outBuf, outMtx);
+    assert(runOut.find("rt_only 42") != std::string::npos);
+    assert(runOut.find("OK\n") != std::string::npos);
+
+#ifdef TRYPILLIA_EMBEDDED_NO_COMPILER
+    rt.handleLine("EVAL print(123);");
+    std::string evalErr = takeOutput(outBuf, outMtx);
+    assert(evalErr.rfind("ERR ", 0) == 0);
+#else
+    rt.handleLine("EVAL let a = 21; print(a * 2);");
+    std::string evalOut = takeOutput(outBuf, outMtx);
+    assert(evalOut.find("42") != std::string::npos);
+    assert(evalOut.find("OK\n") != std::string::npos);
+
+    // Persistent state across EVAL calls until soft RESET
+    rt.handleLine("EVAL print(a + 1);");
+    assert(takeOutput(outBuf, outMtx).find("22") != std::string::npos);
+
+    rt.handleLine("RESET");
+    assert(takeOutput(outBuf, outMtx) == "OK\n");
+    rt.handleLine("EVAL print(a);");
+    assert(takeOutput(outBuf, outMtx).rfind("ERR ", 0) == 0);
+
+    // main.try source autostart
+    std::remove((tmp.path + "/main.tryb").c_str());
+    const std::string src = "print(\"from_source\");";
+    writeRawFile(tmp.path + "/main.try", reinterpret_cast<const uint8_t *>(src.data()), src.size());
+    assert(rt.bootAndRun(false));
+    assert(takeOutput(outBuf, outMtx).find("from_source") != std::string::npos);
+
+    // 0x03 Ctrl+C interrupt from another thread
+    std::thread interrupter([&]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        const uint8_t ctrlC = 0x03;
+        rt.feedBytes(&ctrlC, 1);
+    });
+    rt.handleLine("EVAL while (true) { let x = 1; }");
+    interrupter.join();
+    std::string intOut = takeOutput(outBuf, outMtx);
+    assert(intOut.find("ERR") != std::string::npos);
+    assert(intOut.find("interrupted") != std::string::npos);
+#endif
+}
+
+} // namespace
+
+int main() {
+    testUartProtocolAndFiles();
+    testAutostartAndSafeMode();
+    testEvalAndRun();
+    std::printf("esp32_firmware_test: ALL PASSED\n");
+    return 0;
+}
