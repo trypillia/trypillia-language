@@ -76,10 +76,14 @@ The embedded VM supports full Trypillia OOP (`class`, inheritance `<`, methods, 
 
 | Category | Functions |
 | :--- | :--- |
-| **GPIO** | `gpio_mode(pin, mode)` (`0`=input, `1`=output, `2`=input_pullup), `gpio_write(pin, level)`, `gpio_read(pin)` |
+| **GPIO & IRQ** | `gpio_mode(pin, mode)` (`0`=input, `1`=output, `2`=input_pullup), `gpio_write(pin, level)`, `gpio_read(pin)`, `gpio_irq_attach(pin, edge)` (`1`=posedge, `2`=negedge, `3`=anyedge), `gpio_irq_detach(pin)`, `gpio_irq_poll()` |
 | **PWM (LEDC)** | `pwm_setup(channel, pin, freq_hz, res_bits)`, `pwm_duty(channel, duty)`, `pwm_stop(channel)` |
-| **ADC** | `adc_read(channel)` |
-| **I2C** | `i2c_init(sda, scl, freq_hz)`, `i2c_write_reg(addr, reg, val)`, `i2c_read_reg(addr, reg)` |
+| **ADC & DAC** | `adc_read(channel)`, `dac_write(channel, value)` (`esp32` DAC `0..1`, returns `false` where unsupported) |
+| **I2C** | `i2c_init(sda, scl, freq_hz)`, `i2c_write_reg(addr, reg, val)`, `i2c_read_reg(addr, reg)`, `i2c_write_bytes(addr, bytes)`, `i2c_read_bytes(addr, count)`, `i2c_scan()` |
+| **UART1/2** | `uart_init(port, tx, rx, baud)`, `uart_write(port, str_or_bytes)`, `uart_read(port, max_len, timeout_ms)`, `uart_read_bytes(port, max_len, timeout_ms)`, `uart_deinit(port)` |
+| **SPI** | `spi_init(mosi, miso, sclk, cs, freq_hz)`, `spi_transfer(bytes)`, `spi_deinit()` |
+| **NeoPixel (RMT)** | `neopixel_init(pin, count)`, `neopixel_set(index, r, g, b)`, `neopixel_clear()`, `neopixel_show()` |
+| **NVS Flash** | `nvs_set_str(key, val)`, `nvs_get_str(key)`, `nvs_set_int(key, val)`, `nvs_get_int(key)`, `nvs_erase(key)` |
 | **Wi-Fi** | `wifi_connect(ssid, pass)`, `wifi_ip()`, `wifi_status()`, `wifi_disconnect()` |
 | **System** | `sys_free_heap()`, `sys_uptime_ms()`, `sys_reboot()`, `sys_deep_sleep_ms(ms)` |
 

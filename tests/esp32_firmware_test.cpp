@@ -510,6 +510,87 @@ void testFileModulesAndOop() {
 #endif
 }
 
+void testExtendedHalBindings() {
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
+    trypillia::esp32::resetMockHal();
+    auto &hal = trypillia::esp32::mockHalState();
+    hal.i2cProbeAddrs = {0x3c, 0x76};
+    hal.i2cReadData[0x3c] = {0x00, 0xaa, 0xff};
+    hal.uartRxBuf[1] = {'O', 'K', '\n', 0x00, 0x7f};
+    hal.spiNextRx = {0x11, 0x00, 0x99};
+
+    TempDir tmp;
+    std::mutex outMtx;
+    std::string outBuf;
+
+    FirmwareConfig cfg;
+    cfg.fsRoot = tmp.path;
+    cfg.writeSerial = [&](const char *d, size_t len) {
+        std::lock_guard<std::mutex> lock(outMtx);
+        outBuf.append(d, len);
+    };
+    cfg.registerNatives = &trypillia::esp32::registerEspHal;
+
+    FirmwareRuntime rt(cfg);
+
+    const std::string script =
+        "EVAL "
+        "i2c_init(21, 22, 400000); "
+        "let devs = i2c_scan(); "
+        "i2c_write_bytes(60, [0, 174, 255]); "
+        "let ib = i2c_read_bytes(60, 3); "
+        "uart_init(1, 17, 16, 9600); "
+        "uart_write(1, \"AT\\n\"); "
+        "uart_write(1, [0, 255]); "
+        "let ur = uart_read(1, 3, 10); "
+        "let urb = uart_read_bytes(1, 2, 10); "
+        "uart_deinit(1); "
+        "spi_init(23, 19, 18, 5, 1000000); "
+        "let sp = spi_transfer([159, 0, 255]); "
+        "spi_deinit(); "
+        "neopixel_init(4, 2); "
+        "neopixel_set(0, 10, 20, 30); "
+        "neopixel_set(1, 255, 0, 128); "
+        "neopixel_show(); "
+        "nvs_set_str(\"ssid\", \"TryNet\"); "
+        "nvs_set_int(\"boot\", 7); "
+        "let ns = nvs_get_str(\"ssid\"); "
+        "let ni = nvs_get_int(\"boot\"); "
+        "let er = nvs_erase(\"boot\"); "
+        "let niAfter = nvs_get_int(\"boot\"); "
+        "dac_write(0, 200); "
+        "gpio_irq_attach(14, 2); "
+        "print(devs.length(), devs[0], devs[1], ib[0], ib[1], ib[2]); "
+        "print(ur, urb.length(), urb[0], urb[1]); "
+        "print(sp[0], sp[1], sp[2], ns, ni, er, niAfter);";
+
+    rt.handleLine(script);
+    std::string out = takeOutput(outBuf, outMtx);
+    assert(out.find("OK\n") != std::string::npos);
+    assert(out.find("2 60 118 0 170 255\n") != std::string::npos);
+    assert(out.find("OK\n 2 0 127\n") != std::string::npos);
+    assert(out.find("17 0 153 TryNet 7 true nil\n") != std::string::npos);
+
+    // GPIO IRQ queue push & poll + detach + NeoPixel clear
+    trypillia::esp32::mockPushGpioIrq(14);
+    trypillia::esp32::mockPushGpioIrq(14);
+    rt.handleLine("EVAL print(gpio_irq_poll(), gpio_irq_poll(), gpio_irq_poll()); gpio_irq_detach(14); neopixel_clear();");
+    std::string irqOut = takeOutput(outBuf, outMtx);
+    assert(irqOut.find("14 14 -1\n") != std::string::npos);
+    assert(irqOut.find("OK\n") != std::string::npos);
+
+    assert((hal.i2cLastWritten[0x3c] == std::vector<uint8_t>{0x00, 0xae, 0xff}));
+    assert(!hal.uartActive[1]);
+    assert((hal.uartTxBuf[1] == std::vector<uint8_t>{'A', 'T', '\n', 0x00, 0xff}));
+    assert(!hal.spiInitialized);
+    assert((hal.spiLastTx == std::vector<uint8_t>{159, 0, 255}));
+    assert(hal.neoShowCount == 1);
+    assert(hal.neoPixels[0] == 0 && hal.neoPixels[3] == 0);
+    assert(hal.dacValues[0] == 200);
+    assert(hal.irqEdges[14] == 0);
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -519,6 +600,7 @@ int main() {
     testHalBindings();
     testDriveWhileRunning();
     testFileModulesAndOop();
+    testExtendedHalBindings();
     std::printf("esp32_firmware_test: ALL PASSED\n");
     return 0;
 }
