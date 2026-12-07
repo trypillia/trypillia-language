@@ -448,6 +448,68 @@ void testHalBindings() {
 #endif
 }
 
+void testFileModulesAndOop() {
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
+    trypillia::esp32::resetMockHal();
+    auto &hal = trypillia::esp32::mockHalState();
+    hal.adcValues[3] = 1000;
+
+    TempDir tmp;
+    std::mutex outMtx;
+    std::string outBuf;
+
+    FirmwareConfig cfg;
+    cfg.fsRoot = tmp.path;
+    cfg.writeSerial = [&](const char *d, size_t len) {
+        std::lock_guard<std::mutex> lock(outMtx);
+        outBuf.append(d, len);
+    };
+    cfg.registerNatives = &trypillia::esp32::registerEspHal;
+
+    FirmwareRuntime rt(cfg);
+
+    const std::string sensorSrc =
+        "class Sensor {\n"
+        "    let ch;\n"
+        "    fn init(channel) {\n"
+        "        this.ch = channel;\n"
+        "    }\n"
+        "    fn readScaled() {\n"
+        "        return adc_read(this.ch) * 2;\n"
+        "    }\n"
+        "}\n";
+    const std::string mainSrc =
+        "import \"sensor.try\";\n"
+        "let s = Sensor(3);\n"
+        "print(s.readScaled());\n";
+
+    rt.handleLine("PUTB64 sensor.try " +
+                  encodeBase64(reinterpret_cast<const uint8_t *>(sensorSrc.data()), sensorSrc.size()));
+    assert(takeOutput(outBuf, outMtx).rfind("OK ", 0) == 0);
+
+    rt.handleLine("PUTB64 main.try " +
+                  encodeBase64(reinterpret_cast<const uint8_t *>(mainSrc.data()), mainSrc.size()));
+    assert(takeOutput(outBuf, outMtx).rfind("OK ", 0) == 0);
+
+    // 1. Autostart main.try importing sensor.try (OOP + HAL)
+    assert(rt.bootAndRun(false));
+    assert(takeOutput(outBuf, outMtx).find("2000") != std::string::npos);
+
+    // 2. EVAL also resolves imports from SPIFFS root
+    hal.adcValues[3] = 1250;
+    rt.handleLine("EVAL import \"sensor.try\"; let s2 = Sensor(3); print(s2.readScaled());");
+    std::string evalOut = takeOutput(outBuf, outMtx);
+    assert(evalOut.find("2500") != std::string::npos);
+    assert(evalOut.find("OK\n") != std::string::npos);
+
+    // 3. Path traversal & internal guard files blocked in module loader
+    rt.handleLine("EVAL import \"../escape.try\";");
+    assert(takeOutput(outBuf, outMtx).rfind("ERR ", 0) == 0);
+    rt.handleLine("EVAL import \".boot_guard\";");
+    assert(takeOutput(outBuf, outMtx).rfind("ERR ", 0) == 0);
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -456,6 +518,7 @@ int main() {
     testEvalAndRun();
     testHalBindings();
     testDriveWhileRunning();
+    testFileModulesAndOop();
     std::printf("esp32_firmware_test: ALL PASSED\n");
     return 0;
 }

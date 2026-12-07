@@ -90,6 +90,8 @@ private:
     static void onPrint(const char *msg, void *userData);
     static void onSleep(uint32_t ms, void *userData);
     static int onStep(trypillia_vm_t *vm, void *userData);
+    static int onLoadModule(const char *path, const char *currentFile, char **outSource, size_t *outSize,
+                            char **outCanonical, char *errBuf, size_t errCap, void *userData);
 
     FirmwareConfig cfg_;
     trypillia_vm_t *vm_ = nullptr;

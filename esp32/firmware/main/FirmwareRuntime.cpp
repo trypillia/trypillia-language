@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <sstream>
@@ -63,6 +64,7 @@ void FirmwareRuntime::createVm() {
     }
     trypillia_set_print_callback(vm_, &FirmwareRuntime::onPrint, this);
     trypillia_set_sleep_callback(vm_, &FirmwareRuntime::onSleep, this);
+    trypillia_set_module_loader(vm_, &FirmwareRuntime::onLoadModule, this);
     if (cfg_.stepHookInterval > 0) {
         trypillia_set_step_hook(vm_, &FirmwareRuntime::onStep, cfg_.stepHookInterval, this);
     }
@@ -143,6 +145,67 @@ void FirmwareRuntime::pollSerial() {
         cfg_.pollSerial(*this);
         polling_ = false;
     }
+}
+
+int FirmwareRuntime::onLoadModule(const char *path, const char *currentFile, char **outSource, size_t *outSize,
+                                  char **outCanonical, char *errBuf, size_t errCap, void *userData) {
+    (void)currentFile;
+    auto writeErr = [&](const std::string &msg) {
+        if (errBuf && errCap > 0) {
+            std::snprintf(errBuf, errCap, "%s", msg.c_str());
+        }
+    };
+
+    auto *self = static_cast<FirmwareRuntime *>(userData);
+    if (!self || !path || !outSource || !outSize) {
+        writeErr("invalid module loader arguments");
+        return -1;
+    }
+
+    std::string rel(path);
+    const std::string rootPrefix = self->cfg_.fsRoot + "/";
+    if (rel.compare(0, rootPrefix.size(), rootPrefix) == 0) {
+        rel.erase(0, rootPrefix.size());
+    }
+    while (rel.compare(0, 2, "./") == 0) {
+        rel.erase(0, 2);
+    }
+    while (!rel.empty() && rel.front() == '/') {
+        rel.erase(0, 1);
+    }
+
+    if (!isValidFilename(rel) || rel == kBootGuardFile || rel == ".drive..old" || rel == ".drive..dest") {
+        writeErr("invalid module path: " + std::string(path));
+        return -1;
+    }
+
+    std::vector<uint8_t> bytes;
+    if (!self->readFileBytes(rel, bytes)) {
+        writeErr("module not found: " + rel);
+        return -1;
+    }
+
+    char *srcBuf = static_cast<char *>(std::malloc(bytes.size() + 1));
+    if (!srcBuf) {
+        writeErr("out of memory");
+        return -1;
+    }
+    if (!bytes.empty()) {
+        std::memcpy(srcBuf, bytes.data(), bytes.size());
+    }
+    srcBuf[bytes.size()] = '\0';
+    *outSource = srcBuf;
+    *outSize = bytes.size();
+
+    if (outCanonical) {
+        std::string canonical = self->resolvePath(rel);
+        char *canonBuf = static_cast<char *>(std::malloc(canonical.size() + 1));
+        if (canonBuf) {
+            std::memcpy(canonBuf, canonical.c_str(), canonical.size() + 1);
+            *outCanonical = canonBuf;
+        }
+    }
+    return 0;
 }
 
 void FirmwareRuntime::writeRaw(const char *data, size_t len) {
@@ -341,7 +404,8 @@ bool FirmwareRuntime::runFile(const std::string &name, std::string *errOut) {
         st = trypillia_exec_bytecode(vm_, data.data(), data.size());
     } else {
         std::string source(reinterpret_cast<const char *>(data.data()), data.size());
-        st = trypillia_eval(vm_, source.c_str(), name.c_str());
+        std::string fullPath = resolvePath(name);
+        st = trypillia_eval(vm_, source.c_str(), fullPath.c_str());
     }
 
     if (st != TRYPILLIA_OK) {
@@ -620,7 +684,8 @@ void FirmwareRuntime::handleEval(const std::string &code) {
         return;
     }
     interruptPending_.store(false, std::memory_order_release);
-    trypillia_status_t st = trypillia_eval(vm_, code.c_str(), "<uart>");
+    std::string evalFilename = cfg_.fsRoot + "/<uart>";
+    trypillia_status_t st = trypillia_eval(vm_, code.c_str(), evalFilename.c_str());
     if (st != TRYPILLIA_OK) {
         const char *msg = trypillia_last_error(vm_);
         writeLine(std::string("ERR ") + ((msg && msg[0]) ? msg : "eval_failed"));

@@ -86,6 +86,13 @@ In `monitor`, press `Ctrl+C` (`0x03`) to interrupt a running script immediately 
 2. If the previous boot crashed (`PANIC`, `WDT`, `BROWNOUT`) or left `.boot_guard` behind, the firmware clears `.boot_guard`, enters **Safe Mode** (`WARN safe_mode_active`), skips autostart, and drops straight into the UART shell so you can inspect or remove a broken script (`rm main.try`).
 3. Otherwise it creates `.boot_guard`, runs `/fs/main.tryb` if present (preferred) or `/fs/main.try`, and deletes `.boot_guard` upon clean completion.
 
+### OOP & SPIFFS File Modules
+
+The embedded VM supports full Trypillia OOP (`class`, inheritance `<`, methods, fields, `this`) and file modules (`import "sensor.try";` / `load "sensor.try";`) stored directly in `/fs`:
+
+- Modules are resolved inside SPIFFS (`/fs/<name>`), deduplicated by canonical path on repeated imports, and guarded against path traversal or internal files (`.boot_guard`, `.drive..old`, `.drive..dest`).
+- When targeting `TRYPILLIA_EMBEDDED_NO_COMPILER`, compile multi-file programs into a single self-contained `.tryb` bundle on desktop (`compile` resolves `import` statements at compile time).
+
 ### Native Hardware API (HAL)
 
 | Category | Functions |
