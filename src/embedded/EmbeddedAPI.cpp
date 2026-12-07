@@ -7,15 +7,17 @@
 #include <string>
 #include <vector>
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 #include "../src/frontend/ast/AST.h"
 #include "../src/frontend/ast/ASTOptimizer.h"
 #include "../src/frontend/lexer/Lexer.h"
 #include "../src/frontend/parser/Parser.h"
 #include "../src/frontend/semantic/SemanticAnalyzer.h"
-#include "../src/native/core/Core.h"
-#include "../src/native/net/Net.h"
 #include "../src/utils/ErrorHandling.h"
 #include "../src/vm/compiler/BytecodeCompiler.h"
+#endif
+#include "../src/native/core/Core.h"
+#include "../src/native/net/Net.h"
 #include "../src/vm/core/VM.h"
 #include "../src/vm/memory/GC.h"
 #include "../src/vm/serializer/Serializer.h"
@@ -119,6 +121,7 @@ VMValue nativeTrampoline(int argCount, VMValue *args)
     return cValToVMValue(ret);
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 ObjFunction *compileSourceUnguarded(trypillia_vm_t *vm, const char *source, const char *filename)
 {
     currentVM = &vm->vm;
@@ -187,6 +190,7 @@ ObjFunction *compileSource(trypillia_vm_t *vm, const char *source, const char *f
         return nullptr;
     }
 }
+#endif // !TRYPILLIA_EMBEDDED_NO_COMPILER
 
 // Runs the VM, turning allocator failures into a regular OUT_OF_MEMORY halt.
 InterpretResult interpretGuarded(trypillia_vm_t *vm, ObjFunction *function)
@@ -329,6 +333,11 @@ trypillia_status_t trypillia_eval(trypillia_vm_t *vm, const char *source, const 
     if (!vm || !source)
         return TRYPILLIA_ERR_INVALID_ARG;
 
+#ifdef TRYPILLIA_EMBEDDED_NO_COMPILER
+    (void)filename;
+    vm->lastError = "Compiler is disabled in this build (TRYPILLIA_EMBEDDED_NO_COMPILER).";
+    return TRYPILLIA_ERR_COMPILE;
+#else
     ObjFunction *function = compileSource(vm, source, filename);
     if (!function)
         return TRYPILLIA_ERR_COMPILE;
@@ -349,6 +358,7 @@ trypillia_status_t trypillia_eval(trypillia_vm_t *vm, const char *source, const 
     }
 
     return TRYPILLIA_OK;
+#endif
 }
 
 trypillia_status_t trypillia_compile_to_bytecode(trypillia_vm_t *vm, const char *source, const char *filename,
@@ -360,6 +370,11 @@ trypillia_status_t trypillia_compile_to_bytecode(trypillia_vm_t *vm, const char 
     *out_data = nullptr;
     *out_size = 0;
 
+#ifdef TRYPILLIA_EMBEDDED_NO_COMPILER
+    (void)filename;
+    vm->lastError = "Compiler is disabled in this build (TRYPILLIA_EMBEDDED_NO_COMPILER).";
+    return TRYPILLIA_ERR_COMPILE;
+#else
     ObjFunction *function = compileSource(vm, source, filename);
     if (!function)
         return TRYPILLIA_ERR_COMPILE;
@@ -381,6 +396,7 @@ trypillia_status_t trypillia_compile_to_bytecode(trypillia_vm_t *vm, const char 
     *out_data = raw;
     *out_size = buffer.size();
     return TRYPILLIA_OK;
+#endif
 }
 
 void trypillia_free_bytecode(uint8_t *data)

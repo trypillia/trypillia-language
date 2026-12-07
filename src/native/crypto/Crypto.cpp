@@ -188,6 +188,7 @@ void registerAll(VM *vm)
     vm->globals["Crypto"] = cryptoClass;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol sym;
@@ -196,6 +197,7 @@ void registerSymbols(SymbolTable *scope)
     sym.isConst = true;
     scope->define(sym);
 }
+#endif
 
 } // namespace CryptoModule
 } // namespace StdLib

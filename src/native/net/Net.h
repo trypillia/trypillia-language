@@ -1,7 +1,9 @@
 #ifndef TRYPILLIA_NATIVE_NET_H
 #define TRYPILLIA_NATIVE_NET_H
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 #include "../../frontend/symbol/SymbolTable.h"
+#endif
 #include "../../vm/core/VM.h"
 
 #ifdef TRYPILLIA_EMBEDDED
@@ -16,7 +18,9 @@ namespace Net
 void setTransport(const trypillia_net_transport *transport);
 #endif
 void registerAll(VM *vm);
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope);
+#endif
 } // namespace Net
 } // namespace StdLib
 

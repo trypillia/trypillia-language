@@ -5,19 +5,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(TRYPILLIA_EMBEDDED "Build lightweight embedded VM library (no desktop deps, JIT, or AOT)" OFF)
+option(TRYPILLIA_EMBEDDED_NO_COMPILER "Build embedded VM without parser or bytecode compiler (bytecode execution only)" OFF)
 
 if(TRYPILLIA_EMBEDDED)
     set(EMBEDDED_SOURCES
-        src/frontend/ast/AST.cpp
-        src/frontend/ast/ASTOptimizer.cpp
-        src/frontend/lexer/Lexer.cpp
-        src/frontend/module/ModuleLoader.cpp
-        src/frontend/parser/ParserExpressions.cpp
-        src/frontend/parser/ParserStatements.cpp
-        src/frontend/semantic/SemanticAnalyzer.cpp
-        src/frontend/symbol/SymbolTable.cpp
-        src/utils/ErrorHandling.cpp
-        src/vm/compiler/BytecodeCompiler.cpp
         src/vm/compiler/Value.cpp
         src/vm/core/VM.cpp
         src/vm/core/VMAsync.cpp
@@ -45,9 +36,27 @@ if(TRYPILLIA_EMBEDDED)
         src/embedded/EmbeddedAPI.cpp
     )
 
+    if(NOT TRYPILLIA_EMBEDDED_NO_COMPILER)
+        list(APPEND EMBEDDED_SOURCES
+            src/frontend/ast/AST.cpp
+            src/frontend/ast/ASTOptimizer.cpp
+            src/frontend/lexer/Lexer.cpp
+            src/frontend/module/ModuleLoader.cpp
+            src/frontend/parser/ParserExpressions.cpp
+            src/frontend/parser/ParserStatements.cpp
+            src/frontend/semantic/SemanticAnalyzer.cpp
+            src/frontend/symbol/SymbolTable.cpp
+            src/utils/ErrorHandling.cpp
+            src/vm/compiler/BytecodeCompiler.cpp
+        )
+    endif()
+
     add_library(trypillia_embedded STATIC ${EMBEDDED_SOURCES})
     target_include_directories(trypillia_embedded PUBLIC include)
     target_compile_definitions(trypillia_embedded PUBLIC TRYPILLIA_EMBEDDED=1)
+    if(TRYPILLIA_EMBEDDED_NO_COMPILER)
+        target_compile_definitions(trypillia_embedded PUBLIC TRYPILLIA_EMBEDDED_NO_COMPILER=1)
+    endif()
 
     if(NOT CMAKE_CROSSCOMPILING)
         enable_testing()

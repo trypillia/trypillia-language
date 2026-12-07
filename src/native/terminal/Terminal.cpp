@@ -131,6 +131,7 @@ void registerAll(VM *vm)
     vm->globals["Terminal"] = cls;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol s;
@@ -139,6 +140,7 @@ void registerSymbols(SymbolTable *scope)
     s.isConst = true;
     scope->define(s);
 }
+#endif
 
 } // namespace TerminalModule
 } // namespace StdLib
@@ -357,6 +359,7 @@ void registerAll(VM *vm)
     vm->globals["Terminal"] = cls;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol s;
@@ -365,6 +368,7 @@ void registerSymbols(SymbolTable *scope)
     s.isConst = true;
     scope->define(s);
 }
+#endif
 } // namespace TerminalModule
 } // namespace StdLib
 #endif // !TRYPILLIA_EMBEDDED

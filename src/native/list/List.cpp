@@ -183,6 +183,7 @@ void registerAll(VM *vm)
     vm->globals["List"] = listClass;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol sym;
@@ -191,5 +192,6 @@ void registerSymbols(SymbolTable *scope)
     sym.isConst = true;
     scope->define(sym);
 }
+#endif
 } // namespace ListModule
 } // namespace StdLib

@@ -281,6 +281,7 @@ void registerAll(VM *vm)
     vm->globals["WeakRef"] = weakRefClass;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     auto addFunc = [&](const std::string &name) {
@@ -304,6 +305,7 @@ void registerSymbols(SymbolTable *scope)
     addClass("Result");
     addClass("WeakRef");
 }
+#endif
 
 } // namespace Core
 } // namespace StdLib

@@ -615,6 +615,7 @@ void registerAll(VM *vm)
     vm->globals["Socket"] = sock;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol s;
@@ -625,6 +626,7 @@ void registerSymbols(SymbolTable *scope)
     s.name = "Socket";
     scope->define(s);
 }
+#endif
 
 } // namespace Net
 } // namespace StdLib
@@ -949,6 +951,7 @@ void registerAll(VM *vm)
     vm->globals["Socket"] = sock;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol s;
@@ -959,6 +962,7 @@ void registerSymbols(SymbolTable *scope)
     s.name = "Socket";
     scope->define(s);
 }
+#endif
 } // namespace Net
 } // namespace StdLib
 #endif // !TRYPILLIA_EMBEDDED

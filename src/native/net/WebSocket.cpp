@@ -357,6 +357,7 @@ void registerAll(VM *vm)
     vm->globals["WebSocket"] = ws;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol s;
@@ -367,6 +368,7 @@ void registerSymbols(SymbolTable *scope)
     s.name = "WebSocket";
     scope->define(s);
 }
+#endif
 
 } // namespace WebSocketModule
 } // namespace StdLib
@@ -599,6 +601,7 @@ void registerAll(VM *vm)
     vm->globals["WebSocket"] = ws;
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Symbol s;
@@ -609,6 +612,7 @@ void registerSymbols(SymbolTable *scope)
     s.name = "WebSocket";
     scope->define(s);
 }
+#endif
 } // namespace WebSocketModule
 } // namespace StdLib
 #endif // !TRYPILLIA_EMBEDDED

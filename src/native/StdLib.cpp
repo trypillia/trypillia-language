@@ -47,6 +47,7 @@ void registerAll(VM *vm)
 #endif
 }
 
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
 void registerSymbols(SymbolTable *scope)
 {
     Core::registerSymbols(scope);
@@ -71,6 +72,7 @@ void registerSymbols(SymbolTable *scope)
     FFIModule::registerSymbols(scope);
 #endif
 }
+#endif
 
 VMValue makeResultOk(VM *vm, VMValue value)
 {
