@@ -339,6 +339,51 @@ void testEvalAndRun() {
 #endif
 }
 
+void testDriveWhileRunning() {
+    TempDir tmp;
+    std::string output;
+    FirmwareConfig cfg;
+    cfg.fsRoot = tmp.path;
+    cfg.stepHookInterval = 1;
+    cfg.writeSerial = [&](const char *data, size_t size) { output.append(data, size); };
+    unsigned polls = 0;
+    cfg.pollSerial = [&](FirmwareRuntime &rt) {
+        if (++polls == 2) {
+            rt.handleLine("FS1 aa create 612062");
+            rt.handleLine("FS1 ab write 612062 2 ff030a");
+            rt.handleLine("FS1 ac read 612062 0 5");
+            rt.handleLine("FS1 ad rename 612062 612062");
+            rt.handleLine("RESET");
+        }
+        if (polls == 20) rt.requestInterrupt();
+    };
+    FirmwareRuntime rt(cfg);
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
+    rt.handleLine("EVAL while (true) { }");
+    assert(output.find("@FS1 ac OK 0000ff030a\n") != std::string::npos);
+    assert(output.find("ERR busy\n") != std::string::npos);
+    assert(polls >= 20);
+#else
+    rt.handleLine("FS1 aa create 612062");
+#endif
+    auto command = [&](const char *args) {
+        output.clear();
+        rt.handleLine(std::string("FS1 f0 ") + args);
+        return output;
+    };
+    assert(command("create 78") == "@FS1 f0 OK\n");
+    assert(command("rename 612062 78") == "@FS1 f0 OK\n");
+    assert(command("truncate 78 12") == "@FS1 f0 OK\n");
+    assert(command("mtime 78 1700000000") == "@FS1 f0 OK\n");
+    assert(command("stat 78") == "@FS1 f0 OK 12 1700000000\n");
+    assert(command("truncate 78 1") == "@FS1 f0 OK\n");
+    assert(command("list") == "@FS1 f0 ENTRY 78\n@FS1 f0 OK\n");
+    assert(command("remove 2e626f6f745f6775617264") == "@FS1 f0 EINVAL\n");
+    assert(command("write 78 0 0x") == "@FS1 f0 EINVAL\n");
+    assert(command("remove 78") == "@FS1 f0 OK\n");
+    assert(command("stat 78") == "@FS1 f0 ENOENT\n");
+}
+
 void testHalBindings() {
     trypillia::esp32::resetMockHal();
     auto &hal = trypillia::esp32::mockHalState();
@@ -410,6 +455,7 @@ int main() {
     testAutostartAndSafeMode();
     testEvalAndRun();
     testHalBindings();
+    testDriveWhileRunning();
     std::printf("esp32_firmware_test: ALL PASSED\n");
     return 0;
 }

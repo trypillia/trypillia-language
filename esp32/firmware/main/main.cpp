@@ -1,4 +1,3 @@
-#include <atomic>
 #include <cstdint>
 #include <cstdio>
 
@@ -25,8 +24,6 @@ constexpr int kUartBaud = 115200;
 constexpr size_t kRxStreamSize = 4096;
 
 StreamBufferHandle_t s_rxStream = nullptr;
-std::atomic<trypillia::esp32::FirmwareRuntime *> s_runtime{nullptr};
-std::atomic<bool> s_busyRunning{false};
 
 void uartWriteBytes(const char *data, size_t len) {
     if (data && len > 0) {
@@ -42,20 +39,9 @@ void uartRxTask(void *arg) {
         if (n <= 0) {
             continue;
         }
-        for (int i = 0; i < n; ++i) {
-            uint8_t b = buf[i];
-            if (b == 0x03) {
-                auto *rt = s_runtime.load(std::memory_order_acquire);
-                if (rt) {
-                    rt->requestInterrupt();
-                }
-                if (s_busyRunning.load(std::memory_order_acquire)) {
-                    continue;
-                }
-            }
-            if (s_rxStream) {
-                xStreamBufferSend(s_rxStream, &b, 1, pdMS_TO_TICKS(10));
-            }
+        size_t sent = 0;
+        while (sent < static_cast<size_t>(n)) {
+            sent += xStreamBufferSend(s_rxStream, buf + sent, n - sent, portMAX_DELAY);
         }
     }
 }
@@ -143,28 +129,28 @@ extern "C" void app_main(void) {
     fwCfg.writeSerial = &uartWriteBytes;
     fwCfg.delayMs = [](uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); };
     fwCfg.rebootFn = []() { esp_restart(); };
+    fwCfg.pollSerial = [](trypillia::esp32::FirmwareRuntime &rt) {
+        uint8_t buf[256];
+        size_t n = xStreamBufferReceive(s_rxStream, buf, sizeof(buf), 0);
+        if (n) rt.feedBytes(buf, n);
+    };
     fwCfg.yieldHook = []() { vTaskDelay(1); };
     fwCfg.registerNatives = &trypillia::esp32::registerEspHal;
 
     trypillia::esp32::FirmwareRuntime runtime(fwCfg);
-    s_runtime.store(&runtime, std::memory_order_release);
 
     xTaskCreate(&uartRxTask, "tryp_uart_rx", 3072, nullptr, 10, nullptr);
 
     bool wasCrash = isCrashResetReason(esp_reset_reason());
     uartWriteBytes("TRYPILLIA_ESP32 READY\n", 22);
 
-    s_busyRunning.store(true, std::memory_order_release);
     runtime.bootAndRun(wasCrash);
-    s_busyRunning.store(false, std::memory_order_release);
 
     uint8_t chunk[256];
     while (true) {
         size_t got = xStreamBufferReceive(s_rxStream, chunk, sizeof(chunk), pdMS_TO_TICKS(50));
         if (got > 0) {
-            s_busyRunning.store(true, std::memory_order_release);
             runtime.feedBytes(chunk, got);
-            s_busyRunning.store(false, std::memory_order_release);
         }
     }
 }

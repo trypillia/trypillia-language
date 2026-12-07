@@ -68,6 +68,7 @@ if(TRYPILLIA_EMBEDDED)
         add_executable(trypillia-esp32-firmware-test
             tests/esp32_firmware_test.cpp
             esp32/firmware/main/FirmwareRuntime.cpp
+            esp32/firmware/main/DriveProtocol.cpp
             esp32/firmware/main/EspHal.cpp
         )
         target_include_directories(trypillia-esp32-firmware-test PRIVATE esp32/firmware/main)

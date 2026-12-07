@@ -1,0 +1,49 @@
+// Each function expects a nonnegative integer.
+fn fibTree(n) {
+    if (n < 2) return n;
+    return fibTree(n - 1) + fibTree(n - 2);
+}
+
+fn fibLoop(n) {
+    let remaining = n;
+    let a = 0;
+    let b = 1;
+    while (remaining > 0) {
+        let next = a + b;
+        a = b;
+        b = next;
+        remaining = remaining - 1;
+    }
+    return a;
+}
+
+// Read n in binary, maintaining a = F(k), b = F(k+1)
+// for the prefix k seen so far.
+fn fibDouble(n) {
+    let remaining = n;
+    let bit = 1;
+    while (bit * 2 <= n) bit = bit * 2;
+    let a = 0;
+    let b = 1;
+    while (bit >= 1) {
+        let even = a * (2 * b - a);
+        let odd = a * a + b * b;
+        if (remaining >= bit) {
+            remaining = remaining - bit;
+            a = odd;
+            b = even + odd;
+        } else {
+            a = even;
+            b = odd;
+        }
+        bit = bit / 2;
+    }
+    return a;
+}
+
+print(fibTree(20));
+print(fibLoop(20));
+print(fibDouble(20));
+print(fibLoop(40));
+print(fibDouble(40));
+print(fibDouble(0));

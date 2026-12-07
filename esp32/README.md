@@ -25,6 +25,46 @@ idf.py build
 idf.py -p /dev/ttyUSB0 flash
 ```
 
+### Copy files from Linux or Windows over USB
+
+With the FS1 firmware and the desktop helper installed, plug in the CH340 board.
+In GNOME Files, Dolphin or another Linux file manager, open **Home → Trypillia**.
+In Windows Explorer, open **This PC → Trypillia**. Copy, open, rename or delete
+files there. The helper uses the USB serial port directly. Only one application
+can own the port at a time.
+
+Copy a script as `main.try` to select it for the next normal boot. A running
+script continues using its loaded code while the files change. The existing
+safe-mode and `main.tryb` boot precedence still apply. SPIFFS exposes a single
+directory with at most 30 UTF-8 bytes per filename. Wait for the copy to finish
+before unplugging the cable.
+
+**One-time desktop setup**
+
+- Linux requires libfuse 2, the matching `fusermount` helper and read/write
+  access to the serial device. Run `install-linux.sh` from the unpacked Linux
+  bundle as the desktop user. It enables a user service, or desktop autostart
+  on systems without a user service manager.
+  On desktops using udev and logind, installing the supplied
+  `70-trypillia-ch340.rules` in `/etc/udev/rules.d/`, reloading udev rules
+  and reconnecting grants the active user access to this CH340 model.
+- Windows x64 requires [WinFsp](https://winfsp.dev/rel/). Run
+  `install-windows.cmd` from the unpacked Windows bundle. It installs the
+  helper for the current user and enables it at sign-in.
+- The helper discovers CH340 devices (`1a86:7523`) and verifies a Trypillia
+  handshake before mounting. For another USB–UART adapter, select it with
+  `trypillia-drive -port /dev/ttyACM0` or `trypillia-drive.exe -port COM5`.
+  The `-mount` option overrides the default directory or Windows drive letter.
+
+To build from source, use Go 1.22 or newer in `esp32/tools/drive`. Linux
+also needs a C compiler and the libfuse 2 development headers. Keep the
+matching installer alongside the executable.
+
+```sh
+go build -o trypillia-drive .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-H windowsgui" -o trypillia-drive.exe .
+```
+
 ### Upload & run scripts with `esp32/tools/trypillia_esp.py`
 
 Install `pyserial` (`pip install pyserial`), then interact with SPIFFS (`/fs`) and the VM over UART (`115200 8N1`):

@@ -1,0 +1,2 @@
+# Give the active local desktop session access to this CH340 USB-UART model.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", TAG+="uaccess"

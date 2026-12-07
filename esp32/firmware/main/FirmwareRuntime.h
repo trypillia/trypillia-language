@@ -12,6 +12,8 @@
 
 namespace trypillia::esp32 {
 
+class FirmwareRuntime;
+
 struct FirmwareConfig {
     std::string fsRoot = "/fs";
     size_t maxMemBytes = 256 * 1024;
@@ -23,6 +25,7 @@ struct FirmwareConfig {
     std::function<void(uint32_t ms)> delayMs;
     std::function<void()> rebootFn;
     std::function<void()> yieldHook;
+    std::function<void(FirmwareRuntime &)> pollSerial;
     std::function<void(trypillia_vm_t *vm)> registerNatives;
 };
 
@@ -72,6 +75,10 @@ private:
     bool removeFile(const std::string &name) const;
 
     void handleInfo();
+    void handleDrive(const std::string &args);
+    bool recoverDriveRename();
+    void pollSerial();
+    bool polling_ = false;
     void handleLs();
     void handleCat(const std::string &name);
     void handlePut(const std::string &args);

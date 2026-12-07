@@ -48,6 +48,7 @@ FirmwareRuntime::FirmwareRuntime(FirmwareConfig cfg) : cfg_(std::move(cfg)) {
     while (cfg_.fsRoot.size() > 1 && cfg_.fsRoot.back() == '/') {
         cfg_.fsRoot.pop_back();
     }
+    recoverDriveRename();
     createVm();
 }
 
@@ -106,7 +107,17 @@ void FirmwareRuntime::onPrint(const char *msg, void *userData) {
 void FirmwareRuntime::onSleep(uint32_t ms, void *userData) {
     auto *self = static_cast<FirmwareRuntime *>(userData);
     if (self && self->cfg_.delayMs) {
-        self->cfg_.delayMs(ms);
+        if (!self->cfg_.pollSerial) {
+            self->cfg_.delayMs(ms);
+            return;
+        }
+        while (ms > 0) {
+            uint32_t slice = std::min<uint32_t>(ms, 20);
+            self->cfg_.delayMs(slice);
+            ms -= slice;
+            self->pollSerial();
+            if (self->interruptPending_.load(std::memory_order_acquire)) break;
+        }
     }
 }
 
@@ -116,6 +127,7 @@ int FirmwareRuntime::onStep(trypillia_vm_t *vm, void *userData) {
     if (!self) {
         return 0;
     }
+    self->pollSerial();
     if (self->interruptPending_.exchange(false, std::memory_order_acq_rel)) {
         return 1;
     }
@@ -123,6 +135,14 @@ int FirmwareRuntime::onStep(trypillia_vm_t *vm, void *userData) {
         self->cfg_.yieldHook();
     }
     return 0;
+}
+
+void FirmwareRuntime::pollSerial() {
+    if (cfg_.pollSerial) {
+        polling_ = true;
+        cfg_.pollSerial(*this);
+        polling_ = false;
+    }
 }
 
 void FirmwareRuntime::writeRaw(const char *data, size_t len) {
@@ -392,7 +412,11 @@ void FirmwareRuntime::handleLine(const std::string &line) {
         c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     }
 
-    if (cmd == "PING") {
+    if (cmd == "FS1") {
+        handleDrive(rest);
+    } else if (polling_) {
+        writeLine("ERR busy");
+    } else if (cmd == "PING") {
         writeLine("PONG");
     } else if (cmd == "INFO") {
         handleInfo();

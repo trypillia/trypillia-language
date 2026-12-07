@@ -1,0 +1,38 @@
+name: ESP32 desktop drive
+on:
+  push:
+    paths:
+      - 'esp32/tools/drive/**'
+      - '.github/workflows/esp32-drive.yml'
+  pull_request:
+    paths:
+      - 'esp32/tools/drive/**'
+      - '.github/workflows/esp32-drive.yml'
+  workflow_dispatch:
+
+jobs:
+  desktop:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: esp32/tools/drive
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: esp32/tools/drive/go.mod
+          cache-dependency-path: esp32/tools/drive/go.sum
+      - run: sudo apt-get update && sudo apt-get install -y libfuse-dev
+      - run: go vet ./... && go build -trimpath -o trypillia-drive .
+      - run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H windowsgui" -o trypillia-drive.exe .
+      - run: tar czf trypillia-drive-linux-amd64.tar.gz trypillia-drive install-linux.sh 70-trypillia-ch340.rules
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trypillia-drive-linux-amd64
+          path: esp32/tools/drive/trypillia-drive-linux-amd64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trypillia-drive-windows-amd64
+          path: |
+            esp32/tools/drive/trypillia-drive.exe
+            esp32/tools/drive/install-windows.cmd
