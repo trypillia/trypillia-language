@@ -1,0 +1,70 @@
+name: ESP32 Base Firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "esp32/**"
+      - "include/trypillia_embedded.h"
+      - "src/**"
+      - ".github/workflows/esp32-firmware.yml"
+  pull_request:
+    paths:
+      - "esp32/**"
+      - "include/trypillia_embedded.h"
+      - "src/**"
+      - ".github/workflows/esp32-firmware.yml"
+  workflow_dispatch:
+
+jobs:
+  build-firmware:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.3
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [esp32, esp32s3, esp32c3]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure and build ESP-IDF firmware
+        run: |
+          cd esp32/firmware
+          idf.py set-target "${{ matrix.target }}"
+          idf.py build
+          cd build
+          esptool.py --chip "${{ matrix.target }}" merge_bin -o "trypillia-${{ matrix.target }}.bin" @flash_args
+          ls -lh "trypillia-${{ matrix.target }}.bin"
+
+      - name: Upload merged firmware binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: trypillia-${{ matrix.target }}-firmware
+          path: esp32/firmware/build/trypillia-${{ matrix.target }}.bin
+          if-no-files-found: error
+
+  publish-release:
+    name: Attach firmware binaries to release
+    needs: build-firmware
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built firmware artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: trypillia-*-firmware
+          path: dist
+          merge-multiple: true
+
+      - name: Upload firmware assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" dist/trypillia-*.bin --clobber
