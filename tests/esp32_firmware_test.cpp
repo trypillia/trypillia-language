@@ -1,3 +1,4 @@
+#include "EspHal.h"
 #include "FirmwareRuntime.h"
 
 #include <algorithm>
@@ -338,12 +339,77 @@ void testEvalAndRun() {
 #endif
 }
 
+void testHalBindings() {
+    trypillia::esp32::resetMockHal();
+    auto &hal = trypillia::esp32::mockHalState();
+    hal.adcValues[3] = 2048;
+
+    TempDir tmp;
+    std::mutex outMtx;
+    std::string outBuf;
+
+    FirmwareConfig cfg;
+    cfg.fsRoot = tmp.path;
+    cfg.writeSerial = [&](const char *d, size_t len) {
+        std::lock_guard<std::mutex> lock(outMtx);
+        outBuf.append(d, len);
+    };
+    cfg.registerNatives = &trypillia::esp32::registerEspHal;
+
+    FirmwareRuntime rt(cfg);
+    assert(rt.vm() != nullptr);
+
+#ifndef TRYPILLIA_EMBEDDED_NO_COMPILER
+    const std::string script =
+        "EVAL "
+        "gpio_mode(2, 1); "
+        "gpio_write(2, 1); "
+        "let lv = gpio_read(2); "
+        "pwm_setup(0, 18, 5000, 8); "
+        "pwm_duty(0, 128); "
+        "let adc = adc_read(3); "
+        "i2c_init(21, 22, 100000); "
+        "i2c_write_reg(60, 1, 171); "
+        "let regv = i2c_read_reg(60, 1); "
+        "let w = wifi_connect(\"LabNet\", \"secret\"); "
+        "let ws = wifi_status(); "
+        "let wip = wifi_ip(); "
+        "let heap = sys_free_heap(); "
+        "let up = sys_uptime_ms(); "
+        "sys_deep_sleep_ms(500); "
+        "sys_reboot(); "
+        "print(lv); print(adc); print(regv); print(w); print(ws); print(wip); "
+        "if (heap > 0 && up >= 0) { print(\"sys_ok\"); } "
+        "pwm_stop(0); wifi_disconnect();";
+
+    rt.handleLine(script);
+    std::string out = takeOutput(outBuf, outMtx);
+    assert(out.find("OK\n") != std::string::npos);
+    assert(out.find("1\n") != std::string::npos);
+    assert(out.find("2048\n") != std::string::npos);
+    assert(out.find("171\n") != std::string::npos);
+    assert(out.find("192.168.4.2\n") != std::string::npos);
+    assert(out.find("sys_ok\n") != std::string::npos);
+
+    assert(hal.gpioModes[2] == 1);
+    assert(hal.gpioLevels[2] == 1);
+    assert(!hal.pwmActive[0]);
+    assert(hal.pwmPin[0] == 18);
+    assert(hal.pwmFreq[0] == 5000);
+    assert(hal.i2cInitialized);
+    assert(hal.wifiStatus == 0);
+    assert(hal.rebootCount == 1);
+    assert(hal.lastDeepSleepMs == 500);
+#endif
+}
+
 } // namespace
 
 int main() {
     testUartProtocolAndFiles();
     testAutostartAndSafeMode();
     testEvalAndRun();
+    testHalBindings();
     std::printf("esp32_firmware_test: ALL PASSED\n");
     return 0;
 }
