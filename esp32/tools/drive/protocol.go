@@ -47,15 +47,23 @@ func connect(path string) (*device, error) {
 		return nil, err
 	}
 	d := &device{port: p, reader: bufio.NewReader(timedReader{p})}
-	result, code := d.command("hello", nil)
-	if code != 0 || result != "Trypillia" {
-		p.Close()
-		return nil, fmt.Errorf("%s: Trypillia FS1 did not respond", path)
+	var lastCode int
+	for attempt := 0; attempt < 3; attempt++ {
+		result, code := d.commandTimeout("hello", nil, 1500*time.Millisecond)
+		if code == 0 && result == "Trypillia" {
+			return d, nil
+		}
+		lastCode = code
 	}
-	return d, nil
+	p.Close()
+	return nil, fmt.Errorf("%s: Trypillia FS1 did not respond (code %d)", path, lastCode)
 }
 
 func (d *device) command(args string, entry func(string)) (string, int) {
+	return d.commandTimeout(args, entry, 4*time.Second)
+}
+
+func (d *device) commandTimeout(args string, entry func(string), timeout time.Duration) (string, int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var token [8]byte
@@ -63,12 +71,12 @@ func (d *device) command(args string, entry func(string)) (string, int) {
 		return "", -fuse.EIO
 	}
 	id := hex.EncodeToString(token[:])
-	msg := "FS1 " + id + " " + args + "\n"
+	msg := "\nFS1 " + id + " " + args + "\n"
 	if n, err := io.WriteString(d.port, msg); err != nil || n != len(msg) {
 		return "", -fuse.EIO
 	}
 	prefix := "@FS1 " + id + " "
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(timeout)
 	var line strings.Builder
 	for time.Now().Before(deadline) {
 		b, err := d.reader.ReadByte()
