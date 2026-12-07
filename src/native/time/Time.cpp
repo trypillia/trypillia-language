@@ -9,6 +9,11 @@
 #elif defined(ESP_PLATFORM)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#elif defined(__unix__) || defined(__APPLE__)
+#include <cerrno>
+#include <time.h>
 #endif
 
 namespace StdLib
@@ -33,14 +38,35 @@ static VMValue timeSleep(int argCount, VMValue *args)
         return nullptr;
 #ifndef TRYPILLIA_EMBEDDED
     std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long long>(ms)));
-#elif defined(ESP_PLATFORM)
+#else
+    if (currentVM && currentVM->sleepCallback)
+    {
+        currentVM->sleepCallback(static_cast<uint32_t>(ms), currentVM->sleepUserData);
+        return nullptr;
+    }
+#if defined(ESP_PLATFORM)
     TickType_t ticks = pdMS_TO_TICKS(static_cast<uint32_t>(ms));
     vTaskDelay(ticks > 0 ? ticks : 1);
+#elif defined(_WIN32)
+    Sleep(static_cast<DWORD>(ms));
+#elif defined(__unix__) || defined(__APPLE__)
+    long long msInt = static_cast<long long>(ms);
+    struct timespec req = {};
+    req.tv_sec = static_cast<time_t>(msInt / 1000);
+    req.tv_nsec = static_cast<long>((msInt % 1000) * 1000000L);
+    struct timespec rem = {};
+    while (nanosleep(&req, &rem) == -1 && errno == EINTR)
+    {
+        if (currentVM && currentVM->interruptRequested.load(std::memory_order_relaxed))
+            break;
+        req = rem;
+    }
 #else
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(ms));
     while (std::chrono::steady_clock::now() < deadline)
     {
     }
+#endif
 #endif
     return nullptr;
 }

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
@@ -807,6 +808,49 @@ static void runMultiVmIsolationTests()
 
     trypillia_vm_destroy(vmB);
 }
+
+static void recordSleepCallback(uint32_t ms, void *userData)
+{
+    auto *slept = static_cast<std::vector<uint32_t> *>(userData);
+    slept->push_back(ms);
+}
+
+static void runSleepTests()
+{
+    // 1. Custom sleep callback intercepts Time.sleep without waiting wall time and is isolated per VM.
+    trypillia_vm_t *vmA = trypillia_vm_create();
+    trypillia_vm_t *vmB = trypillia_vm_create();
+    std::vector<uint32_t> sleptA;
+    std::vector<uint32_t> sleptB;
+    trypillia_set_sleep_callback(vmA, recordSleepCallback, &sleptA);
+    trypillia_set_sleep_callback(vmB, recordSleepCallback, &sleptB);
+
+    auto startHook = std::chrono::steady_clock::now();
+    assert(trypillia_eval(vmA, "Time.sleep(250); Time.sleep(50);", "sleep_a.try") == TRYPILLIA_OK);
+    assert(trypillia_eval(vmB, "Time.sleep(100);", "sleep_b.try") == TRYPILLIA_OK);
+    auto elapsedHookMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startHook).count();
+
+    assert(sleptA.size() == 2 && sleptA[0] == 250 && sleptA[1] == 50);
+    assert(sleptB.size() == 1 && sleptB[0] == 100);
+    assert(elapsedHookMs < 150);
+
+    trypillia_vm_destroy(vmA);
+    trypillia_vm_destroy(vmB);
+
+    // 2. Default POSIX sleep uses nanosleep (sleeps wall time without spinning CPU).
+    trypillia_vm_t *vmDef = trypillia_vm_create();
+    auto wallStart = std::chrono::steady_clock::now();
+    std::clock_t cpuStart = std::clock();
+    assert(trypillia_eval(vmDef, "Time.sleep(30);", "sleep_def.try") == TRYPILLIA_OK);
+    std::clock_t cpuEnd = std::clock();
+    auto wallMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - wallStart).count();
+    double cpuMs = (static_cast<double>(cpuEnd - cpuStart) * 1000.0) / CLOCKS_PER_SEC;
+    assert(wallMs >= 20);
+    assert(cpuMs < 15.0);
+    trypillia_vm_destroy(vmDef);
+}
 #endif // !TRYPILLIA_EMBEDDED_NO_COMPILER
 
 int main()
@@ -1020,6 +1064,7 @@ int main()
     runCallAndGlobalTests();
     runStackUnwindTests();
     runMultiVmIsolationTests();
+    runSleepTests();
 #endif
 
     std::printf("embedded_api_test passed!\n");

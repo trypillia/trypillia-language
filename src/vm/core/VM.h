@@ -158,6 +158,9 @@ class VM
 
     trypillia_net_transport_t netTransport = {};
     bool hasNetTransport = false;
+
+    trypillia_sleep_fn sleepCallback = nullptr;
+    void *sleepUserData = nullptr;
 #endif
 
     using PrintCallback = void (*)(const char *text, void *userData);

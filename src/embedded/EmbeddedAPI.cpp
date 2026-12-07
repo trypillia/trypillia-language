@@ -270,6 +270,14 @@ void trypillia_set_net_transport(trypillia_vm_t *vm, const trypillia_net_transpo
         StdLib::Net::setTransport(&vm->vm, transport);
 }
 
+void trypillia_set_sleep_callback(trypillia_vm_t *vm, trypillia_sleep_fn fn, void *user_data)
+{
+    if (!vm)
+        return;
+    vm->vm.sleepCallback = fn;
+    vm->vm.sleepUserData = user_data;
+}
+
 void trypillia_set_step_hook(trypillia_vm_t *vm, trypillia_step_fn fn, uint32_t interval, void *user_data)
 {
     if (!vm)

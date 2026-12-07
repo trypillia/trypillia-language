@@ -100,6 +100,12 @@ void trypillia_vm_destroy(trypillia_vm_t *vm);
 void trypillia_set_print_callback(trypillia_vm_t *vm, trypillia_print_fn cb, void *user_data);
 void trypillia_set_net_transport(trypillia_vm_t *vm, const trypillia_net_transport_t *transport);
 
+/* Optional sleep handler for Time.sleep(ms) in embedded hosts (RTOS ticks, simulated clocks,
+ * or low-power tickless idle). Pass fn = NULL to restore the platform default (vTaskDelay on
+ * ESP-IDF, nanosleep/Sleep on POSIX/Windows). */
+typedef void (*trypillia_sleep_fn)(uint32_t ms, void *user_data);
+void trypillia_set_sleep_callback(trypillia_vm_t *vm, trypillia_sleep_fn fn, void *user_data);
+
 /* Step hook, invoked from the interpreter loop every `interval` instructions (0 = default 1024).
  * Return non-zero to abort the running script with TRYPILLIA_ERR_INTERRUPTED. Typical uses:
  * feeding a task watchdog (esp_task_wdt_reset), yielding to an RTOS scheduler, or enforcing a
