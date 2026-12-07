@@ -196,6 +196,17 @@ bool stepHookTrampoline(VM *, void *handle)
     return h->stepFn != nullptr && h->stepFn(h, h->stepUserData) != 0;
 }
 
+// Best available description of why the last run failed: the recorded panic with its traceback,
+// or a halt reason (limits, interrupt, out of memory) when no panic was recorded.
+std::string runtimeMessage(const trypillia_vm_t *vm)
+{
+    if (!vm->vm.lastRuntimeError.empty())
+        return vm->vm.lastRuntimeError;
+    if (vm->vm.haltReason != VM::HaltReason::NONE)
+        return vm->vm.haltMessage();
+    return "Runtime error.";
+}
+
 // Maps the VM halt reason (if any) onto the public status code.
 trypillia_status_t runtimeStatus(const trypillia_vm_t *vm)
 {
@@ -318,7 +329,7 @@ trypillia_status_t trypillia_eval(trypillia_vm_t *vm, const char *source, const 
     if (res == InterpretResult::INTERPRET_RUNTIME_ERROR)
     {
         if (vm->lastError.empty())
-            vm->lastError = vm->vm.haltReason == VM::HaltReason::NONE ? "Runtime error." : vm->vm.haltMessage();
+            vm->lastError = runtimeMessage(vm);
         return runtimeStatus(vm);
     }
 
@@ -380,7 +391,7 @@ trypillia_status_t trypillia_exec_bytecode(trypillia_vm_t *vm, const uint8_t *da
     InterpretResult res = interpretGuarded(vm, function);
     if (res == InterpretResult::INTERPRET_RUNTIME_ERROR)
     {
-        vm->lastError = vm->vm.haltReason == VM::HaltReason::NONE ? "Runtime error." : vm->vm.haltMessage();
+        vm->lastError = runtimeMessage(vm);
         return runtimeStatus(vm);
     }
 

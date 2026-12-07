@@ -278,6 +278,7 @@ void VM::resetExecutionState()
     haltReason = HaltReason::NONE;
     instructionCount = 0;
     stepCounter = 0;
+    lastRuntimeError.clear();
     interruptRequested.store(false, std::memory_order_relaxed);
 }
 
@@ -336,44 +337,49 @@ InterpretResult VM::runtimeError(const std::string &message)
     {
         longjmp(catchJmpBuf, 1);
     }
+#ifdef TRYPILLIA_EMBEDDED
+    // Keep the first error of a run: nested runs (callbacks, constructors) may report again while
+    // the failure propagates outwards.
+    if (lastRuntimeError.empty())
+        lastRuntimeError = "Panic: " + message + "\n" + buildTraceback();
+#else
     if (!suppressRuntimeErrors)
     {
         std::cerr << "\n ૮ ˶ᵔ ᵕ ᵔ˶ ა \n / づ 📝 ♡ \n\n";
         std::cerr << "Panic: " << message << "\n\n";
-        std::cerr << "Traceback (most recent call last):\n";
-
-        for (int i = static_cast<int>(frames.size()) - 1; i >= 0; i--)
-        {
-            CallFrame *frame = &frames[i];
-            ObjFunction *function = frame->closure->function;
-            size_t instruction = frame->ip - function->chunk->code.data() - 1;
-            int line = function->chunk->lines[static_cast<int>(instruction)];
-
-            std::cerr << "  at ";
-            if (function->name.empty() || function->name == "<script>")
-            {
-                std::cerr << "<main>";
-            }
-            else
-            {
-                std::cerr << function->name << "()";
-            }
-
-            std::string fname = function->filename.empty() ? "<unknown>" : function->filename;
-            // if fname has path, extract only basename for cleaner output like
-            // 'test.try'
-            size_t lastSlash = fname.find_last_of("/\\");
-            if (lastSlash != std::string::npos)
-            {
-                fname = fname.substr(lastSlash + 1);
-            }
-
-            std::cerr << " in " << fname << ":" << line << "\n";
-        }
+        std::cerr << buildTraceback();
         std::cerr << std::endl;
     }
+#endif
     resetStack();
     return InterpretResult::INTERPRET_RUNTIME_ERROR;
+}
+
+std::string VM::buildTraceback() const
+{
+    std::string out = "Traceback (most recent call last):\n";
+    for (int i = static_cast<int>(frames.size()) - 1; i >= 0; i--)
+    {
+        const CallFrame *frame = &frames[i];
+        ObjFunction *function = frame->closure->function;
+        size_t instruction = frame->ip - function->chunk->code.data() - 1;
+        int line = function->chunk->lines[static_cast<int>(instruction)];
+
+        out += "  at ";
+        if (function->name.empty() || function->name == "<script>")
+            out += "<main>";
+        else
+            out += function->name + "()";
+
+        std::string fname = function->filename.empty() ? "<unknown>" : function->filename;
+        // if fname has path, extract only basename for cleaner output like 'test.try'
+        size_t lastSlash = fname.find_last_of("/\\");
+        if (lastSlash != std::string::npos)
+            fname = fname.substr(lastSlash + 1);
+
+        out += " in " + fname + ":" + std::to_string(line) + "\n";
+    }
+    return out;
 }
 
 InterpretResult VM::run(int targetFrameDepth)

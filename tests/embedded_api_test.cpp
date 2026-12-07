@@ -508,6 +508,47 @@ static void runMemoryTests()
     }
 }
 
+static void runErrorTests()
+{
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+
+    // Runtime errors carry the panic message and a traceback with function, file, and line.
+    const char *script = "fn inner() { return 1 + nil; }\nfn outer() { return inner(); }\nouter();";
+    assert(trypillia_eval(vm, script, "/some/dir/errors.try") == TRYPILLIA_ERR_RUNTIME);
+    std::string err = trypillia_last_error(vm);
+    assert(err.find("Panic: Operands must be numbers or strings.") == 0);
+    assert(err.find("Traceback (most recent call last):") != std::string::npos);
+    assert(err.find("at inner() in errors.try:1") != std::string::npos);
+    assert(err.find("at outer() in errors.try:2") != std::string::npos);
+    assert(err.find("at <main> in errors.try:3") != std::string::npos);
+
+    // The error text belongs to the run: a successful run clears it, a new failure replaces it.
+    assert(trypillia_eval(vm, "print(1);", "fine.try") == TRYPILLIA_OK);
+    assert(std::strlen(trypillia_last_error(vm)) == 0);
+    assert(trypillia_eval(vm, "let broken = undefinedCall();", "second.try") == TRYPILLIA_ERR_COMPILE);
+    assert(std::strlen(trypillia_last_error(vm)) > 0);
+
+    // Errors raised from bytecode execution are described too.
+    uint8_t *bc = nullptr;
+    size_t bcSize = 0;
+    assert(trypillia_compile_to_bytecode(vm, "fn f() { return nil.x; } f();", "bc_err.try", &bc, &bcSize) ==
+           TRYPILLIA_OK);
+    assert(trypillia_exec_bytecode(vm, bc, bcSize) == TRYPILLIA_ERR_RUNTIME);
+    assert(std::string(trypillia_last_error(vm)).find("Panic: ") == 0);
+    trypillia_free_bytecode(bc);
+
+    // Halt reasons keep their own status but still report where the script was stopped.
+    trypillia_set_instruction_limit(vm, 10000);
+    assert(trypillia_eval(vm, "fn spin() { while (true) { } } spin();", "halt.try") ==
+           TRYPILLIA_ERR_INSTRUCTION_LIMIT);
+    err = trypillia_last_error(vm);
+    assert(err.find("Instruction limit exceeded.") != std::string::npos);
+    assert(err.find("at spin() in halt.try") != std::string::npos);
+
+    trypillia_vm_destroy(vm);
+}
+
 int main()
 {
     // 1. Core language features: closures, recursion, classes, lists, maps, Math, JSON, String, Random, Promise
@@ -711,6 +752,7 @@ int main()
 
     runBudgetTests();
     runMemoryTests();
+    runErrorTests();
 
     std::printf("embedded_api_test passed!\n");
     return 0;

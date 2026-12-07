@@ -69,6 +69,7 @@ class VM
     VMValue peek(int distance);
 
     InterpretResult runtimeError(const std::string &message);
+    std::string buildTraceback() const;
     InterpretResult run(int targetFrameDepth = 0);
 
     bool executeCall(uint8_t argCount);
@@ -147,6 +148,10 @@ class VM
     size_t memoryLimit = 0; // 0 = unlimited
     size_t liveBytes = 0;
     bool enforceMemoryLimit();
+
+    // Text of the first runtime error of the current run ("Panic: ..." plus traceback). The
+    // embedded VM keeps it here instead of writing to stderr so hosts can surface it.
+    std::string lastRuntimeError;
 #endif
 };
 
