@@ -80,9 +80,9 @@ private:
     void handleRun(const std::string &name);
     void handleEval(const std::string &code);
 
-    static void onPrint(const char *msg, size_t len, void *userData);
+    static void onPrint(const char *msg, void *userData);
     static void onSleep(uint32_t ms, void *userData);
-    static void onStep(trypillia_vm_t *vm, void *userData);
+    static int onStep(trypillia_vm_t *vm, void *userData);
 
     FirmwareConfig cfg_;
     trypillia_vm_t *vm_ = nullptr;

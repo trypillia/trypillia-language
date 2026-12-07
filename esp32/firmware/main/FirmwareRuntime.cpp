@@ -96,10 +96,10 @@ void FirmwareRuntime::requestInterrupt() {
     }
 }
 
-void FirmwareRuntime::onPrint(const char *msg, size_t len, void *userData) {
+void FirmwareRuntime::onPrint(const char *msg, void *userData) {
     auto *self = static_cast<FirmwareRuntime *>(userData);
-    if (self && msg && len > 0) {
-        self->writeRaw(msg, len);
+    if (self && msg) {
+        self->writeLine(msg);
     }
 }
 
@@ -110,17 +110,19 @@ void FirmwareRuntime::onSleep(uint32_t ms, void *userData) {
     }
 }
 
-void FirmwareRuntime::onStep(trypillia_vm_t *vm, void *userData) {
+int FirmwareRuntime::onStep(trypillia_vm_t *vm, void *userData) {
+    (void)vm;
     auto *self = static_cast<FirmwareRuntime *>(userData);
     if (!self) {
-        return;
+        return 0;
     }
     if (self->interruptPending_.exchange(false, std::memory_order_acq_rel)) {
-        trypillia_interrupt(vm);
+        return 1;
     }
     if (self->cfg_.yieldHook) {
         self->cfg_.yieldHook();
     }
+    return 0;
 }
 
 void FirmwareRuntime::writeRaw(const char *data, size_t len) {
