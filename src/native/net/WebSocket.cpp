@@ -34,17 +34,14 @@ struct WSClientData
     int fd = -1;
 };
 
+#if defined(TRYPILLIA_WS_HAS_BSD_SOCKETS)
 static void closeFd(int &fd)
 {
-#if defined(TRYPILLIA_WS_HAS_BSD_SOCKETS)
     if (fd >= 0)
     {
         close(fd);
         fd = -1;
     }
-#else
-    fd = -1;
-#endif
 }
 
 static void freeServer(void *raw)
@@ -67,7 +64,6 @@ static void freeClient(void *raw)
     }
 }
 
-#if defined(TRYPILLIA_WS_HAS_BSD_SOCKETS)
 static bool wsSendAll(int fd, const uint8_t *data, size_t len)
 {
     size_t sent = 0;
