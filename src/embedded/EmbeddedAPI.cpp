@@ -34,6 +34,7 @@ struct trypillia_vm
 {
     VM vm;
     std::string lastError;
+    std::string returnStringBuf;
     std::vector<std::unique_ptr<NativeBinding>> bindings;
     trypillia_step_fn stepFn = nullptr;
     void *stepUserData = nullptr;
@@ -55,6 +56,20 @@ VMValue cValToVMValue(const trypillia_val_t &val)
     default:
         return VMValue(nullptr);
     }
+}
+
+trypillia_val_t vmValueToCVal(trypillia_vm_t *vm, const VMValue &val)
+{
+    if (val.isBool())
+        return trypillia_val_bool(val.asBool() ? 1 : 0);
+    if (val.isNumber())
+        return trypillia_val_number(val.asNumber());
+    if (val.isString())
+    {
+        vm->returnStringBuf = val.asString()->flatten();
+        return trypillia_val_string(vm->returnStringBuf.c_str());
+    }
+    return trypillia_val_nil();
 }
 
 VMValue nativeTrampoline(int argCount, VMValue *args)
@@ -395,6 +410,186 @@ trypillia_status_t trypillia_exec_bytecode(trypillia_vm_t *vm, const uint8_t *da
         return runtimeStatus(vm);
     }
 
+    return TRYPILLIA_OK;
+}
+
+trypillia_status_t trypillia_call(trypillia_vm_t *vm, const char *name, int argc, const trypillia_val_t *args,
+                                  trypillia_val_t *out_result)
+{
+    if (!vm || !name || !name[0] || argc < 0 || (argc > 0 && !args))
+        return TRYPILLIA_ERR_INVALID_ARG;
+
+    if (out_result)
+        *out_result = trypillia_val_nil();
+
+    currentVM = &vm->vm;
+    vm->lastError.clear();
+
+    auto it = vm->vm.globals.find(name);
+    if (it == vm->vm.globals.end())
+    {
+        vm->lastError = std::string("Global '") + name + "' not found.";
+        return TRYPILLIA_ERR_NOT_FOUND;
+    }
+
+    VMValue callee = it->second;
+    if (callee.isClosure())
+    {
+        auto *closure = callee.asClosure();
+        auto *function = closure->function;
+        if (!function || !function->chunk)
+        {
+            vm->lastError = std::string("Global '") + name + "' is not a bytecode function.";
+            return TRYPILLIA_ERR_RUNTIME;
+        }
+        if (function->arity != -1 && (argc < function->arity || argc > function->maxArity))
+        {
+            std::string expected = function->arity == function->maxArity
+                                       ? std::to_string(function->arity)
+                                       : std::to_string(function->arity) + "-" + std::to_string(function->maxArity);
+            vm->lastError = "Expected " + expected + " arguments but got " + std::to_string(argc) + ".";
+            return TRYPILLIA_ERR_RUNTIME;
+        }
+
+        const int initialFrameCount = static_cast<int>(vm->vm.frames.size());
+        if (initialFrameCount >= 256)
+        {
+            vm->lastError = "Stack overflow.";
+            return TRYPILLIA_ERR_RUNTIME;
+        }
+        if (initialFrameCount == 0)
+        {
+            vm->vm.resetStack();
+            vm->vm.openUpvalues = nullptr;
+            vm->vm.resetExecutionState();
+        }
+        VMValue *savedStackTop = vm->vm.stackTop;
+
+        try
+        {
+            vm->vm.push(callee);
+            for (int i = 0; i < argc; ++i)
+                vm->vm.push(cValToVMValue(args[i]));
+            int paddedArgc = argc;
+            while (function->maxArity != -1 && paddedArgc < function->maxArity)
+            {
+                vm->vm.push(VMValue(nullptr));
+                paddedArgc++;
+            }
+
+            CallFrame frame;
+            frame.closure = closure;
+            frame.ip = function->chunk->code.data();
+            frame.stackStart = static_cast<int>((vm->vm.stackTop - vm->vm.stack) - paddedArgc - 1);
+            vm->vm.frames.push_back(frame);
+
+            InterpretResult res = vm->vm.run(initialFrameCount);
+            if (res != InterpretResult::INTERPRET_OK)
+            {
+                vm->vm.closeUpvalues(savedStackTop);
+                vm->vm.frames.resize(static_cast<size_t>(initialFrameCount));
+                vm->vm.stackTop = savedStackTop;
+                vm->lastError = runtimeMessage(vm);
+                return runtimeStatus(vm);
+            }
+
+            VMValue ret = vm->vm.pop();
+            if (initialFrameCount == 0)
+                vm->vm.drainMicrotasks();
+            if (out_result)
+                *out_result = vmValueToCVal(vm, ret);
+            return TRYPILLIA_OK;
+        }
+        catch (const std::bad_alloc &)
+        {
+            vm->vm.closeUpvalues(savedStackTop);
+            vm->vm.frames.resize(static_cast<size_t>(initialFrameCount));
+            vm->vm.stackTop = savedStackTop;
+            vm->vm.haltReason = VM::HaltReason::OUT_OF_MEMORY;
+            vm->lastError = "Out of memory.";
+            return TRYPILLIA_ERR_OUT_OF_MEMORY;
+        }
+    }
+    if (callee.isNative())
+    {
+        auto *native = callee.asNative();
+        if (native->arity != -1 && argc != native->arity)
+        {
+            vm->lastError = "Expected " + std::to_string(native->arity) + " arguments but got " +
+                            std::to_string(argc) + ".";
+            return TRYPILLIA_ERR_RUNTIME;
+        }
+
+        VMValue *savedStackTop = vm->vm.stackTop;
+        try
+        {
+            vm->vm.push(callee);
+            for (int i = 0; i < argc; ++i)
+                vm->vm.push(cValToVMValue(args[i]));
+            VMValue ret = native->function(argc, vm->vm.stackTop - argc);
+            vm->vm.stackTop = savedStackTop;
+            if (out_result)
+                *out_result = vmValueToCVal(vm, ret);
+            return TRYPILLIA_OK;
+        }
+        catch (const std::bad_alloc &)
+        {
+            vm->vm.stackTop = savedStackTop;
+            vm->vm.haltReason = VM::HaltReason::OUT_OF_MEMORY;
+            vm->lastError = "Out of memory.";
+            return TRYPILLIA_ERR_OUT_OF_MEMORY;
+        }
+    }
+
+    vm->lastError = std::string("Global '") + name + "' is not callable.";
+    return TRYPILLIA_ERR_RUNTIME;
+}
+
+trypillia_status_t trypillia_get_global(trypillia_vm_t *vm, const char *name, trypillia_val_t *out_value)
+{
+    if (!vm || !name || !name[0] || !out_value)
+        return TRYPILLIA_ERR_INVALID_ARG;
+
+    currentVM = &vm->vm;
+    vm->lastError.clear();
+
+    auto it = vm->vm.globals.find(name);
+    if (it == vm->vm.globals.end())
+    {
+        *out_value = trypillia_val_nil();
+        vm->lastError = std::string("Global '") + name + "' not found.";
+        return TRYPILLIA_ERR_NOT_FOUND;
+    }
+
+    try
+    {
+        *out_value = vmValueToCVal(vm, it->second);
+    }
+    catch (const std::bad_alloc &)
+    {
+        *out_value = trypillia_val_nil();
+        vm->lastError = "Out of memory.";
+        return TRYPILLIA_ERR_OUT_OF_MEMORY;
+    }
+    return TRYPILLIA_OK;
+}
+
+trypillia_status_t trypillia_set_global(trypillia_vm_t *vm, const char *name, trypillia_val_t value)
+{
+    if (!vm || !name || !name[0])
+        return TRYPILLIA_ERR_INVALID_ARG;
+
+    currentVM = &vm->vm;
+    vm->lastError.clear();
+    try
+    {
+        vm->vm.globals[name] = cValToVMValue(value);
+    }
+    catch (const std::bad_alloc &)
+    {
+        vm->lastError = "Out of memory.";
+        return TRYPILLIA_ERR_OUT_OF_MEMORY;
+    }
     return TRYPILLIA_OK;
 }
 

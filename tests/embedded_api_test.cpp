@@ -549,6 +549,91 @@ static void runErrorTests()
     trypillia_vm_destroy(vm);
 }
 
+static void runCallAndGlobalTests()
+{
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+
+    assert(trypillia_register_native(vm, "echo_greeting", 1, nativeEchoGreeting, nullptr) == TRYPILLIA_OK);
+
+    // Globals set from C are visible to eval and can be read back later.
+    assert(trypillia_set_global(vm, "device_name", trypillia_val_string("esp32-s3")) == TRYPILLIA_OK);
+    assert(trypillia_set_global(vm, "threshold", trypillia_val_number(42)) == TRYPILLIA_OK);
+    assert(trypillia_set_global(vm, "armed", trypillia_val_bool(1)) == TRYPILLIA_OK);
+
+    const char *script = R"(
+        let ticks = 0;
+        let lastEvent = "";
+
+        fn onTick(step, label = "idle") {
+            ticks = ticks + step;
+            lastEvent = device_name + ":" + label + ":" + ticks;
+            return lastEvent;
+        }
+
+        fn checkThreshold(v) {
+            return armed && v >= threshold;
+        }
+
+        fn crashy() {
+            return 1 + nil;
+        }
+
+        fn spinFn() {
+            while (true) { }
+        }
+    )";
+    assert(trypillia_eval(vm, script, "events.try") == TRYPILLIA_OK);
+
+    // Call with optional default argument omitted and explicitly supplied.
+    trypillia_val_t res = trypillia_val_nil();
+    trypillia_val_t arg1 = trypillia_val_number(5);
+    assert(trypillia_call(vm, "onTick", 1, &arg1, &res) == TRYPILLIA_OK);
+    assert(res.type == TRYPILLIA_VAL_STRING && std::strcmp(res.as.string, "esp32-s3:idle:5") == 0);
+
+    trypillia_val_t args2[2] = {trypillia_val_number(3), trypillia_val_string("btn")};
+    assert(trypillia_call(vm, "onTick", 2, args2, &res) == TRYPILLIA_OK);
+    assert(res.type == TRYPILLIA_VAL_STRING && std::strcmp(res.as.string, "esp32-s3:btn:8") == 0);
+
+    // Read updated globals back from C.
+    trypillia_val_t gVal = trypillia_val_nil();
+    assert(trypillia_get_global(vm, "ticks", &gVal) == TRYPILLIA_OK);
+    assert(gVal.type == TRYPILLIA_VAL_NUMBER && gVal.as.number == 8.0);
+    assert(trypillia_get_global(vm, "lastEvent", &gVal) == TRYPILLIA_OK);
+    assert(gVal.type == TRYPILLIA_VAL_STRING && std::strcmp(gVal.as.string, "esp32-s3:btn:8") == 0);
+
+    // Update global from C and call boolean helper.
+    assert(trypillia_set_global(vm, "threshold", trypillia_val_number(10)) == TRYPILLIA_OK);
+    trypillia_val_t v9 = trypillia_val_number(9);
+    assert(trypillia_call(vm, "checkThreshold", 1, &v9, &res) == TRYPILLIA_OK);
+    assert(res.type == TRYPILLIA_VAL_BOOL && res.as.boolean == 0);
+    trypillia_val_t v10 = trypillia_val_number(10);
+    assert(trypillia_call(vm, "checkThreshold", 1, &v10, &res) == TRYPILLIA_OK);
+    assert(res.type == TRYPILLIA_VAL_BOOL && res.as.boolean == 1);
+
+    // Registered C native can also be invoked via trypillia_call.
+    trypillia_val_t natArg = trypillia_val_string("call");
+    assert(trypillia_call(vm, "echo_greeting", 1, &natArg, &res) == TRYPILLIA_OK);
+    assert(res.type == TRYPILLIA_VAL_STRING && std::strcmp(res.as.string, "hi:call") == 0);
+
+    // Error paths: missing symbol, non-callable, wrong arity, panic traceback, instruction limit.
+    assert(trypillia_call(vm, "noSuchFn", 0, nullptr, &res) == TRYPILLIA_ERR_NOT_FOUND);
+    assert(trypillia_get_global(vm, "noSuchVar", &gVal) == TRYPILLIA_ERR_NOT_FOUND);
+    assert(trypillia_call(vm, "ticks", 0, nullptr, &res) == TRYPILLIA_ERR_RUNTIME);
+    assert(trypillia_call(vm, "onTick", 0, nullptr, &res) == TRYPILLIA_ERR_RUNTIME);
+
+    assert(trypillia_call(vm, "crashy", 0, nullptr, &res) == TRYPILLIA_ERR_RUNTIME);
+    std::string err = trypillia_last_error(vm);
+    assert(err.find("Panic: ") == 0);
+    assert(err.find("at crashy() in events.try:") != std::string::npos);
+
+    trypillia_set_instruction_limit(vm, 5000);
+    assert(trypillia_call(vm, "spinFn", 0, nullptr, nullptr) == TRYPILLIA_ERR_INSTRUCTION_LIMIT);
+    trypillia_set_instruction_limit(vm, 0);
+
+    trypillia_vm_destroy(vm);
+}
+
 int main()
 {
     // 1. Core language features: closures, recursion, classes, lists, maps, Math, JSON, String, Random, Promise
@@ -753,6 +838,7 @@ int main()
     runBudgetTests();
     runMemoryTests();
     runErrorTests();
+    runCallAndGlobalTests();
 
     std::printf("embedded_api_test passed!\n");
     return 0;

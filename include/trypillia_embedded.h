@@ -19,7 +19,8 @@ typedef enum trypillia_status
     TRYPILLIA_ERR_BYTECODE = 4,
     TRYPILLIA_ERR_INTERRUPTED = 5,        /* aborted by trypillia_interrupt() or a step hook */
     TRYPILLIA_ERR_INSTRUCTION_LIMIT = 6,  /* exceeded trypillia_set_instruction_limit() */
-    TRYPILLIA_ERR_OUT_OF_MEMORY = 7       /* exceeded trypillia_set_memory_limit() or the allocator failed */
+    TRYPILLIA_ERR_OUT_OF_MEMORY = 7,      /* exceeded trypillia_set_memory_limit() or the allocator failed */
+    TRYPILLIA_ERR_NOT_FOUND = 8           /* global symbol not found in trypillia_call() / trypillia_get_global() */
 } trypillia_status_t;
 
 typedef enum trypillia_val_type
@@ -132,6 +133,19 @@ trypillia_status_t trypillia_compile_to_bytecode(trypillia_vm_t *vm, const char 
                                                  uint8_t **out_data, size_t *out_size);
 void trypillia_free_bytecode(uint8_t *data);
 trypillia_status_t trypillia_exec_bytecode(trypillia_vm_t *vm, const uint8_t *data, size_t size);
+
+/* Call a global Trypillia function or registered native by name with C arguments.
+ * `out_result` may be NULL if the return value is not needed. Non-primitive return values
+ * (lists, maps, instances, etc.) are returned as TRYPILLIA_VAL_NIL.
+ * Any returned TRYPILLIA_VAL_STRING pointer is owned by the VM and stays valid until the next
+ * trypillia_call, trypillia_get_global, trypillia_eval, trypillia_exec_bytecode, or trypillia_vm_destroy. */
+trypillia_status_t trypillia_call(trypillia_vm_t *vm, const char *name, int argc, const trypillia_val_t *args,
+                                  trypillia_val_t *out_result);
+
+/* Read or write a global variable in the VM. String values read via trypillia_get_global
+ * follow the same VM-owned lifetime rule as trypillia_call. */
+trypillia_status_t trypillia_get_global(trypillia_vm_t *vm, const char *name, trypillia_val_t *out_value);
+trypillia_status_t trypillia_set_global(trypillia_vm_t *vm, const char *name, trypillia_val_t value);
 
 const char *trypillia_last_error(const trypillia_vm_t *vm);
 void trypillia_gc_collect(trypillia_vm_t *vm);
