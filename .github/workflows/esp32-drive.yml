@@ -18,7 +18,7 @@ jobs:
         working-directory: esp32/tools/drive
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: esp32/tools/drive/go.mod
           cache-dependency-path: esp32/tools/drive/go.sum
