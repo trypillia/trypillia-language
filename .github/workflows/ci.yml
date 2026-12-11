@@ -20,7 +20,7 @@ jobs:
 
       - name: Cache vcpkg libffi
         id: cache-vcpkg
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\vcpkg\installed\x64-windows-static
           key: vcpkg-libffi-x64-windows-static-v1
