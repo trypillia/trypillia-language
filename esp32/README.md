@@ -44,6 +44,10 @@ go build -o trypillia-drive .
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-H windowsgui" -o trypillia-drive.exe .
 ```
 
+### Copy files from Android over USB
+
+Install the app from `esp32/tools/android` (see its [README](tools/android/README.md)) and connect the CH340 board with an OTG cable. The board appears as **Trypillia** in the Files app, in Total Commander and in any app that uses the system file picker. It uses the same FS1 protocol as the desktop helper, which lives in `esp32/tools/fs1`.
+
 ### Upload & run scripts with `esp32/tools/trypillia_esp.py`
 
 Install `pyserial` (`pip install pyserial`), then interact with SPIFFS (`/fs`) and the VM over UART (`115200 8N1`):
