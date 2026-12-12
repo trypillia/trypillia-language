@@ -25,7 +25,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: esp32/tools/fs1/go.mod
+          # gomobile@latest requires a recent Go (>= 1.26)
+          go-version: stable
           cache: false
       - uses: actions/setup-java@v4
         with:
