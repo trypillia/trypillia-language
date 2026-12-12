@@ -38,7 +38,9 @@ jobs:
         run: cd ../fs1 && go vet ./... && go test ./...
       - name: Install the NDK
         run: |
-          sdkmanager "ndk;${NDK_VERSION}"
+          if [ ! -d "${ANDROID_HOME}/ndk/${NDK_VERSION}" ]; then
+            "$(ls -d "${ANDROID_HOME}"/cmdline-tools/*/bin/sdkmanager | head -n 1)" "ndk;${NDK_VERSION}"
+          fi
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
       - name: Install gomobile
         run: |
