@@ -79,7 +79,8 @@ object Board {
         worker.execute { connect() }
     }
 
-    private fun connect() {
+    /** Connects on the calling thread; does nothing when already connected. */
+    fun connect() {
         val ctx = app ?: return
         synchronized(lock) {
             if (device != null) return
@@ -100,6 +101,8 @@ object Board {
                         Log.i(TAG, "Starting the FS1 handshake")
                         device = Drive.open(port)
                         Log.i(TAG, "Connected")
+                        // Folders that are already open have to be read again.
+                        notifyFilesChanged()
                     } catch (e: Exception) {
                         port.close()
                         throw e
