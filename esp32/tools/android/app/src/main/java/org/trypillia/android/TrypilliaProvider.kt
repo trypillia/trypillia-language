@@ -18,15 +18,19 @@ import java.io.FileNotFoundException
 /**
  * Exposes the files of a connected Trypillia board to every app that uses the
  * Storage Access Framework, including Total Commander. The board has a single
- * flat directory, so a document id is simply the file name.
+ * flat directory, so a file's document id is "/" followed by its name.
  */
 class TrypilliaProvider : DocumentsProvider() {
     companion object {
         const val AUTHORITY = "org.trypillia.android.documents"
         const val ROOT_ID = "trypillia"
 
-        /** File names cannot contain "/", so this never clashes with a file. */
-        const val ROOT_DOC_ID = "/Trypillia"
+        /**
+         * Total Commander shows this id, as encoded in the tree URI, as the
+         * name of the location. File ids start with "/", so none can equal it.
+         */
+        const val ROOT_DOC_ID = "Trypillia"
+        private const val FILE_PREFIX = "/"
 
         private const val MAX_NAME_BYTES = 30
         private const val MAX_ATTEMPTS = 99
@@ -91,8 +95,9 @@ class TrypilliaProvider : DocumentsProvider() {
         if (documentId == ROOT_DOC_ID) {
             result.addDirectory()
         } else {
-            val info = io { Board.call { it.stat(documentId) } }
-            result.addFile(documentId, info.size, info.modified)
+            val name = fileName(documentId)
+            val info = io { Board.call { it.stat(name) } }
+            result.addFile(name, info.size, info.modified)
         }
         return result
     }
@@ -116,7 +121,7 @@ class TrypilliaProvider : DocumentsProvider() {
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
-        parentDocumentId == ROOT_DOC_ID && documentId != ROOT_DOC_ID
+        parentDocumentId == ROOT_DOC_ID && documentId.startsWith(FILE_PREFIX)
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
         if (parentDocumentId != ROOT_DOC_ID) throw FileNotFoundException("Not a directory")
@@ -125,18 +130,20 @@ class TrypilliaProvider : DocumentsProvider() {
         }
         val name = io { Board.call { createUnique(it, displayName) } }
         Board.notifyFilesChanged()
-        return name
+        return FILE_PREFIX + name
     }
 
     override fun deleteDocument(documentId: String) {
-        io { Board.call { it.remove(documentId) } }
+        val name = fileName(documentId)
+        io { Board.call { it.remove(name) } }
         Board.notifyFilesChanged()
     }
 
     override fun renameDocument(documentId: String, displayName: String): String {
-        io { Board.call { it.rename(documentId, displayName) } }
+        val name = fileName(documentId)
+        io { Board.call { it.rename(name, displayName) } }
         Board.notifyFilesChanged()
-        return displayName
+        return FILE_PREFIX + displayName
     }
 
     /**
@@ -173,12 +180,12 @@ class TrypilliaProvider : DocumentsProvider() {
         mode: String,
         signal: CancellationSignal?,
     ): ParcelFileDescriptor {
-        if (documentId == ROOT_DOC_ID) throw FileNotFoundException("Is a directory")
+        val name = fileName(documentId)
         val size = io {
             Board.call { dev ->
-                val info = dev.stat(documentId)
+                val info = dev.stat(name)
                 if (mode.contains('w') && mode.contains('t')) {
-                    dev.truncate(documentId, 0)
+                    dev.truncate(name, 0)
                     0L
                 } else {
                     info.size
@@ -189,10 +196,16 @@ class TrypilliaProvider : DocumentsProvider() {
         return io {
             storage.openProxyFileDescriptor(
                 ParcelFileDescriptor.parseMode(mode),
-                BoardFile(documentId, size),
+                BoardFile(name, size),
                 handler,
             )
         }
+    }
+
+    /** The name of the file behind a document id; the root is not a file. */
+    private fun fileName(documentId: String): String {
+        if (!documentId.startsWith(FILE_PREFIX)) throw FileNotFoundException("Not a file")
+        return documentId.removePrefix(FILE_PREFIX)
     }
 
     private fun MatrixCursor.addDirectory() {
@@ -206,7 +219,7 @@ class TrypilliaProvider : DocumentsProvider() {
 
     private fun MatrixCursor.addFile(name: String, size: Long, modifiedSeconds: Long) {
         newRow().apply {
-            add(Document.COLUMN_DOCUMENT_ID, name)
+            add(Document.COLUMN_DOCUMENT_ID, FILE_PREFIX + name)
             add(Document.COLUMN_DISPLAY_NAME, name)
             add(Document.COLUMN_MIME_TYPE, mimeOf(name))
             add(Document.COLUMN_SIZE, size)
