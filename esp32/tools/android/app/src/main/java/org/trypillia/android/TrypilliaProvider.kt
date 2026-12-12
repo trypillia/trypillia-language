@@ -73,7 +73,10 @@ class TrypilliaProvider : DocumentsProvider() {
         }
         result.newRow().apply {
             add(Root.COLUMN_ROOT_ID, ROOT_ID)
-            add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_LOCAL_ONLY)
+            add(
+                Root.COLUMN_FLAGS,
+                Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD or Root.FLAG_LOCAL_ONLY,
+            )
             add(Root.COLUMN_ICON, R.drawable.ic_drive)
             add(Root.COLUMN_TITLE, ctx.getString(R.string.root_title))
             add(Root.COLUMN_SUMMARY, ctx.getString(R.string.root_summary))
