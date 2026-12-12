@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"trypillia/fs1"
+
 	"github.com/winfsp/cgofuse/fuse"
 )
 
@@ -18,19 +20,8 @@ type drive struct {
 func (fs *drive) Init() { close(fs.ready) }
 
 func key(path string) (string, int) {
-	name := strings.TrimPrefix(path, "/")
-	if len(name) > 30 {
-		return "", -fuse.ENAMETOOLONG
-	}
-	if name == "" || strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") || name == "." || name == ".boot_guard" {
-		return "", -fuse.ENOENT
-	}
-	for _, c := range name {
-		if c < 32 || c == 127 {
-			return "", -fuse.EINVAL
-		}
-	}
-	return hex.EncodeToString([]byte(name)), 0
+	name, err := fs1.Key(strings.TrimPrefix(path, "/"))
+	return name, errno(err)
 }
 
 func (fs *drive) op(verb, path, tail string) (string, int) {
