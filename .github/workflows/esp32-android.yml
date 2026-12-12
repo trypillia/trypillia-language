@@ -1,0 +1,60 @@
+name: ESP32 Android drive
+on:
+  push:
+    paths:
+      - 'esp32/tools/android/**'
+      - 'esp32/tools/fs1/**'
+      - '.github/workflows/esp32-android.yml'
+  pull_request:
+    paths:
+      - 'esp32/tools/android/**'
+      - 'esp32/tools/fs1/**'
+      - '.github/workflows/esp32-android.yml'
+  workflow_dispatch:
+
+env:
+  NDK_VERSION: 26.3.11579264
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: esp32/tools/android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: esp32/tools/fs1/go.mod
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Test the shared protocol
+        run: cd ../fs1 && go vet ./... && go test ./...
+      - name: Install the NDK
+        run: |
+          sdkmanager "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          gomobile init
+      - name: Build the FS1 library
+        working-directory: esp32/tools/android/bridge
+        run: |
+          go vet ./...
+          go get golang.org/x/mobile/bind@latest
+          gomobile bind -target=android -androidapi 26 -javapkg org.trypillia -o ../app/libs/trypillia.aar .
+      - name: Build the APK
+        run: gradle --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: trypillia-drive-android-debug
+          path: esp32/tools/android/app/build/outputs/apk/debug/app-debug.apk
