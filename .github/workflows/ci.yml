@@ -118,11 +118,13 @@ jobs:
   linux-arm32:
     name: Build + tests (Linux ARM32 ${{ matrix.name }})
     runs-on: ubuntu-latest
-    container: ${{ matrix.arch == 'armel' && 'debian:trixie' || 'debian:bookworm' }}
+    container: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
+        name: [armhf, armv6-hf, armeabi-v7a, armel]
         include:
+          - image: debian:bookworm
           - name: armhf
             arch: armhf
             triplet: arm-linux-gnueabihf
@@ -138,11 +140,13 @@ jobs:
             triplet: arm-linux-gnueabi
             toolchain: cmake/toolchain-armeabi-v7a.cmake
             emu: qemu-arm -L /usr/arm-linux-gnueabi -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabi:/usr/arm-linux-gnueabi/lib
+            image: debian:trixie
           - name: armel
             arch: armel
             triplet: arm-linux-gnueabi
             toolchain: cmake/toolchain-armel.cmake
             emu: qemu-arm -cpu arm926 -L /usr/arm-linux-gnueabi -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabi:/usr/arm-linux-gnueabi/lib
+            image: debian:trixie
     steps:
       - name: Install dependencies
         run: |
