@@ -62,6 +62,8 @@ class TrypilliaProvider : DocumentsProvider() {
 
     override fun onCreate(): Boolean {
         Board.init(requireNotNull(context))
+        // The process may start with the board already plugged in.
+        Board.connectAsync()
         return true
     }
 
@@ -108,6 +110,8 @@ class TrypilliaProvider : DocumentsProvider() {
         sortOrder: String?,
     ): Cursor {
         if (parentDocumentId != ROOT_DOC_ID) throw FileNotFoundException("Not a directory")
+        // Lets a refresh in the file manager bring a lost connection back.
+        Board.connect()
         val listing = io { Board.call { it.list() } }
         val result = MatrixCursor(projection ?: DOCUMENT_PROJECTION)
         for (i in 0 until listing.count()) {
