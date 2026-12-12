@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Trypillia Drive</string>
+    <string name="root_title">Trypillia</string>
+    <string name="root_summary">USB-плата</string>
+    <string name="connect">Підключити</string>
+    <string name="open_files">Відкрити файли</string>
+    <string name="status_connected">Плату підключено.</string>
+    <string name="status_disconnected">Плату не підключено. Під\'єднайте плату з CH340 через OTG-кабель.</string>
+    <string name="status_error">Не вдалося підключитися: %1$s</string>
+    <string name="no_file_manager">Жоден файловий менеджер не може відкрити це розташування.</string>
+</resources>

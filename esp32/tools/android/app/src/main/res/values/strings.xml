@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Trypillia Drive</string>
+    <string name="root_title">Trypillia</string>
+    <string name="root_summary">USB board</string>
+    <string name="connect">Connect</string>
+    <string name="open_files">Open files</string>
+    <string name="status_connected">The board is connected.</string>
+    <string name="status_disconnected">The board is not connected. Plug in a CH340 board with an OTG cable.</string>
+    <string name="status_error">Connection failed: %1$s</string>
+    <string name="no_file_manager">No file manager can open this location.</string>
+</resources>
