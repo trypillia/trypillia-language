@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'esp32/tools/drive/**'
+      - 'esp32/tools/fs1/**'
       - '.github/workflows/esp32-drive.yml'
   pull_request:
     paths:
       - 'esp32/tools/drive/**'
+      - 'esp32/tools/fs1/**'
       - '.github/workflows/esp32-drive.yml'
   workflow_dispatch:
 
@@ -22,6 +24,7 @@ jobs:
         with:
           go-version-file: esp32/tools/drive/go.mod
           cache-dependency-path: esp32/tools/drive/go.sum
+      - run: cd ../fs1 && go vet ./... && go test ./...
       - run: sudo apt-get update && sudo apt-get install -y libfuse-dev
       - run: go vet ./... && go build -trimpath -o trypillia-drive .
       - run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H windowsgui" -o trypillia-drive.exe .
