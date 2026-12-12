@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# Built from ../bridge with gomobile; see README.md.
+app/libs/*.aar
+app/libs/*.jar
