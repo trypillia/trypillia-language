@@ -3,8 +3,6 @@
 // other than []byte, and at most one result besides an error.
 package drive
 
-import "trypillia/fs1"
-
 // Port is implemented on the Android side on top of a USB serial port.
 type Port interface {
 	// Read waits briefly for data and returns up to size bytes. An empty
@@ -35,5 +33,3 @@ func (a portAdapter) Write(b []byte) (int, error) {
 	}
 	return len(b), nil
 }
-
-var _ = fs1.DefaultTimeout
