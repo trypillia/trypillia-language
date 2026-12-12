@@ -118,7 +118,7 @@ jobs:
   linux-arm32:
     name: Build + tests (Linux ARM32 ${{ matrix.name }})
     runs-on: ubuntu-latest
-    container: debian:bookworm
+    container: ${{ matrix.arch == 'armel' && 'debian:trixie' || 'debian:bookworm' }}
     strategy:
       fail-fast: false
       matrix:
