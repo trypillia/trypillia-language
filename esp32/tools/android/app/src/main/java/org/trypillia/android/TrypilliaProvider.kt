@@ -3,7 +3,10 @@ package org.trypillia.android
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
@@ -46,6 +49,11 @@ class TrypilliaProvider : DocumentsProvider() {
             Document.COLUMN_FLAGS,
             Document.COLUMN_SIZE,
         )
+    }
+
+    /** Proxy file callbacks run here, off the binder threads. */
+    private val handler: Handler by lazy {
+        Handler(HandlerThread("trypillia-io").apply { start() }.looper)
     }
 
     override fun onCreate(): Boolean {
@@ -161,7 +169,28 @@ class TrypilliaProvider : DocumentsProvider() {
         documentId: String,
         mode: String,
         signal: CancellationSignal?,
-    ): ParcelFileDescriptor = throw FileNotFoundException("Not implemented yet")
+    ): ParcelFileDescriptor {
+        if (documentId == ROOT_DOC_ID) throw FileNotFoundException("Is a directory")
+        val size = io {
+            Board.call { dev ->
+                val info = dev.stat(documentId)
+                if (mode.contains('w') && mode.contains('t')) {
+                    dev.truncate(documentId, 0)
+                    0L
+                } else {
+                    info.size
+                }
+            }
+        }
+        val storage = requireNotNull(context).getSystemService(StorageManager::class.java)
+        return io {
+            storage.openProxyFileDescriptor(
+                ParcelFileDescriptor.parseMode(mode),
+                BoardFile(documentId, size),
+                handler,
+            )
+        }
+    }
 
     private fun MatrixCursor.addDirectory() {
         newRow().apply {
