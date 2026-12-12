@@ -9,6 +9,7 @@ import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
+import org.trypillia.drive.Device
 import java.io.FileNotFoundException
 
 /**
@@ -23,6 +24,9 @@ class TrypilliaProvider : DocumentsProvider() {
 
         /** No file can be called ".", so it is free to name the directory. */
         const val ROOT_DOC_ID = "."
+
+        private const val MAX_NAME_BYTES = 30
+        private const val MAX_ATTEMPTS = 99
 
         private val ROOT_PROJECTION = arrayOf(
             Root.COLUMN_ROOT_ID,
@@ -102,6 +106,56 @@ class TrypilliaProvider : DocumentsProvider() {
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
         parentDocumentId == ROOT_DOC_ID && documentId != ROOT_DOC_ID
+
+    override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
+        if (parentDocumentId != ROOT_DOC_ID) throw FileNotFoundException("Not a directory")
+        if (mimeType == Document.MIME_TYPE_DIR) {
+            throw FileNotFoundException("The board has no sub-directories")
+        }
+        val name = io { Board.call { createUnique(it, displayName) } }
+        Board.notifyFilesChanged()
+        return name
+    }
+
+    override fun deleteDocument(documentId: String) {
+        io { Board.call { it.remove(documentId) } }
+        Board.notifyFilesChanged()
+    }
+
+    override fun renameDocument(documentId: String, displayName: String): String {
+        io { Board.call { it.rename(documentId, displayName) } }
+        Board.notifyFilesChanged()
+        return displayName
+    }
+
+    /**
+     * Creates the file, picking "name (1).ext" and so on when the name is
+     * taken. Names are limited to [MAX_NAME_BYTES] bytes by the firmware.
+     */
+    private fun createUnique(dev: Device, wanted: String): String {
+        val dot = wanted.lastIndexOf('.')
+        val stem = if (dot > 0) wanted.substring(0, dot) else wanted
+        val extension = if (dot > 0) wanted.substring(dot) else ""
+        for (attempt in 0..MAX_ATTEMPTS) {
+            val tail = if (attempt == 0) extension else " ($attempt)$extension"
+            val candidate = fit(stem, tail)
+            try {
+                dev.create(candidate)
+                return candidate
+            } catch (e: Exception) {
+                if (e.message?.startsWith("EEXIST") != true) throw e
+            }
+        }
+        throw FileNotFoundException("No free name for $wanted")
+    }
+
+    private fun fit(stem: String, tail: String): String {
+        var head = stem
+        while (head.isNotEmpty() && (head + tail).toByteArray(Charsets.UTF_8).size > MAX_NAME_BYTES) {
+            head = head.dropLast(1)
+        }
+        return head + tail
+    }
 
     override fun openDocument(
         documentId: String,
