@@ -25,8 +25,8 @@ class TrypilliaProvider : DocumentsProvider() {
         const val AUTHORITY = "org.trypillia.android.documents"
         const val ROOT_ID = "trypillia"
 
-        /** No file can be called ".", so it is free to name the directory. */
-        const val ROOT_DOC_ID = "."
+        /** File names cannot contain "/", so this never clashes with a file. */
+        const val ROOT_DOC_ID = "/Trypillia"
 
         private const val MAX_NAME_BYTES = 30
         private const val MAX_ATTEMPTS = 99
