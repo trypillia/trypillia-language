@@ -36,10 +36,3 @@ func connect(path string) (*device, error) {
 	}
 	return d, nil
 }
-
-// command is a thin adapter kept while the FUSE layer moves to the typed
-// client operations.
-func (d *device) command(args string, entry func(string)) (string, int) {
-	value, err := d.client.Command(args, fs1.DefaultTimeout, entry)
-	return value, errno(err)
-}

@@ -1,12 +1,7 @@
 package main
 
 import (
-	"encoding/hex"
-	"fmt"
-	"strconv"
 	"strings"
-
-	"trypillia/fs1"
 
 	"github.com/winfsp/cgofuse/fuse"
 )
@@ -19,18 +14,8 @@ type drive struct {
 
 func (fs *drive) Init() { close(fs.ready) }
 
-func key(path string) (string, int) {
-	name, err := fs1.Key(strings.TrimPrefix(path, "/"))
-	return name, errno(err)
-}
-
-func (fs *drive) op(verb, path, tail string) (string, int) {
-	name, c := key(path)
-	if c != 0 {
-		return "", c
-	}
-	return fs.d.command(verb+" "+name+" "+tail, nil)
-}
+// base turns a FUSE path into the bare file name used by the protocol.
+func base(path string) string { return strings.TrimPrefix(path, "/") }
 
 func (fs *drive) Getattr(path string, st *fuse.Stat_t, fh uint64) int {
 	st.Nlink = 1
@@ -40,20 +25,15 @@ func (fs *drive) Getattr(path string, st *fuse.Stat_t, fh uint64) int {
 		st.Nlink = 2
 		return 0
 	}
-	size, c := fs.op("stat", path, "")
-	if c != 0 {
-		return c
+	info, err := fs.d.client.Stat(base(path))
+	if err != nil {
+		return errno(err)
 	}
-	var n, modified int64
-	_, err := fmt.Sscan(size, &n, &modified)
-	st.Mtim.Sec = modified
+	st.Mtim.Sec = info.Modified
 	st.Atim = st.Mtim
 	st.Ctim = st.Mtim
-	if err != nil || n < 0 {
-		return -fuse.EIO
-	}
 	st.Mode = fuse.S_IFREG | 0600
-	st.Size = n
+	st.Size = info.Size
 	return 0
 }
 
@@ -61,19 +41,11 @@ func (fs *drive) Readdir(path string, fill func(string, *fuse.Stat_t, int64) boo
 	if path != "/" {
 		return -fuse.ENOTDIR
 	}
-	names := []string{".", ".."}
-	_, c := fs.d.command("list", func(s string) {
-		b, e := hex.DecodeString(s)
-		if e == nil {
-			if _, c := key("/" + string(b)); c == 0 {
-				names = append(names, string(b))
-			}
-		}
-	})
-	if c != 0 {
-		return c
+	files, err := fs.d.client.List()
+	if err != nil {
+		return errno(err)
 	}
-	for _, n := range names {
+	for _, n := range append([]string{".", ".."}, files...) {
 		if !fill(n, nil, 0) {
 			break
 		}
@@ -91,71 +63,39 @@ func (fs *drive) Open(path string, flags int) (int, uint64) {
 }
 
 func (fs *drive) Create(path string, flags int, mode uint32) (int, uint64) {
-	_, c := fs.op("create", path, "")
-	return c, 0
+	return errno(fs.d.client.Create(base(path))), 0
 }
 
 func (fs *drive) Truncate(path string, n int64, fh uint64) int {
-	_, c := fs.op("truncate", path, strconv.FormatInt(n, 10))
-	return c
+	return errno(fs.d.client.Truncate(base(path), n))
 }
 
-func (fs *drive) Unlink(path string) int { _, c := fs.op("remove", path, ""); return c }
+func (fs *drive) Unlink(path string) int { return errno(fs.d.client.Remove(base(path))) }
 
 func (fs *drive) Rename(from, to string) int {
-	dest, c := key(to)
-	if c != 0 {
-		return c
-	}
-	_, c = fs.op("rename", from, dest)
-	return c
+	return errno(fs.d.client.Rename(base(from), base(to)))
 }
 
 func (fs *drive) Read(path string, b []byte, off int64, fh uint64) int {
-	done := 0
-	for done < len(b) {
-		count := min(512, len(b)-done)
-		value, c := fs.op("read", path, fmt.Sprintf("%d %d", off+int64(done), count))
-		if c != 0 {
-			return c
-		}
-		bytes, e := hex.DecodeString(value)
-		if e != nil || len(bytes) > count {
-			return -fuse.EIO
-		}
-		copy(b[done:], bytes)
-		done += len(bytes)
-		if len(bytes) < count {
-			break
-		}
+	n, err := fs.d.client.Read(base(path), off, b)
+	if err != nil {
+		return errno(err)
 	}
-	return done
+	return n
 }
 
 func (fs *drive) Write(path string, b []byte, off int64, fh uint64) int {
-	done := 0
-	for done < len(b) {
-		count := min(512, len(b)-done)
-		_, c := fs.op("write", path, fmt.Sprintf("%d %s", off+int64(done), hex.EncodeToString(b[done:done+count])))
-		if c != 0 {
-			if done > 0 {
-				return done
-			}
-			return c
-		}
-		done += count
+	n, err := fs.d.client.Write(base(path), off, b)
+	if err != nil && n == 0 {
+		return errno(err)
 	}
-	return done
+	return n
 }
 
 func (fs *drive) Statfs(path string, st *fuse.Statfs_t) int {
-	data, c := fs.d.command("space", nil)
-	if c != 0 {
-		return c
-	}
-	var total, free uint64
-	if _, e := fmt.Sscan(data, &total, &free); e != nil {
-		return -fuse.EIO
+	total, free, err := fs.d.client.Space()
+	if err != nil {
+		return errno(err)
 	}
 	st.Bsize = 512
 	st.Frsize = 512
@@ -174,6 +114,5 @@ func (fs *drive) Utimens(path string, times []fuse.Timespec) int {
 	if len(times) != 2 {
 		return -fuse.EINVAL
 	}
-	_, code := fs.op("mtime", path, strconv.FormatInt(times[1].Sec, 10))
-	return code
+	return errno(fs.d.client.SetModified(base(path), times[1].Sec))
 }

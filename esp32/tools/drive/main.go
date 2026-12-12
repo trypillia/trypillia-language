@@ -75,7 +75,7 @@ func mount(ctx context.Context, d *device, point string) bool {
 				return
 			case <-time.After(3 * time.Second):
 			}
-			if _, c := d.command("hello", nil); c != 0 {
+			if err := d.client.Ping(); err != nil {
 				disconnect()
 				return
 			}
