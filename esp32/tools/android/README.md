@@ -37,7 +37,7 @@ bridge (gomobile) ── ../fs1                shared FS1 protocol client, also 
 
 ## Build
 
-Requirements: JDK 17, Android SDK 35 with an NDK, Go 1.22 or newer and Gradle 8.10 or newer.
+Requirements: JDK 17, Android SDK 35 with an NDK, Go 1.26 or newer and Gradle 8.10 or newer.
 
 ```sh
 go install golang.org/x/mobile/cmd/gomobile@latest
