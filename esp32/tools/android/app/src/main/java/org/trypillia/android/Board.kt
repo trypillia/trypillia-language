@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.util.Log
 import android.provider.DocumentsContract
 import org.trypillia.drive.Device
 import org.trypillia.drive.Drive
@@ -23,6 +24,7 @@ object Board {
     const val VENDOR_ID = 0x1a86
     const val PRODUCT_ID = 0x7523
     private const val ACTION_PERMISSION = "org.trypillia.android.USB_PERMISSION"
+    private const val TAG = "TrypilliaBoard"
 
     private val lock = Any()
     private val worker = Executors.newSingleThreadExecutor()
@@ -84,21 +86,27 @@ object Board {
             val usb = ctx.getSystemService(UsbManager::class.java)
             val usbDevice = usb.deviceList.values.firstOrNull { it.isBoard() }
             if (usbDevice == null) {
+                Log.i(TAG, "No CH340 board among ${usb.deviceList.size} USB device(s)")
                 lastError = null
             } else if (!usb.hasPermission(usbDevice)) {
+                Log.i(TAG, "No USB permission yet, requesting it")
                 requestPermission(ctx, usb, usbDevice)
                 return
             } else {
                 try {
+                    Log.i(TAG, "Opening the serial port")
                     val port = UsbPort.open(usb, usbDevice)
                     try {
+                        Log.i(TAG, "Starting the FS1 handshake")
                         device = Drive.open(port)
+                        Log.i(TAG, "Connected")
                     } catch (e: Exception) {
                         port.close()
                         throw e
                     }
                     lastError = null
                 } catch (e: Exception) {
+                    Log.e(TAG, "Connection failed", e)
                     lastError = e.message ?: e.javaClass.simpleName
                 }
             }
