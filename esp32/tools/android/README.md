@@ -32,7 +32,7 @@ bridge (gomobile) ── ../fs1                shared FS1 protocol client, also 
 ## Use
 
 1. Install the APK and plug the board in with an OTG cable.
-2. Accept the USB prompt. The app connects after the Trypillia handshake.
+2. Accept the USB prompt. The app connects after the Trypillia handshake. It has no launcher icon or screen: like the FUSE drive on desktop, it works in the background and only exposes the storage location.
 3. In Total Commander add the location through the system storage picker and choose **Trypillia**. The Files app lists it in its side menu.
 
 ## Build
