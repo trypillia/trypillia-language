@@ -126,4 +126,27 @@ describe("control", fn() {
         } while (false);
         assertEq(x, 1);
     });
+
+    it("two for loops reuse the same loop variable name", fn() {
+        let a = 0;
+        let b = 0;
+        for (let i = 0; i < 3; i = i + 1) {
+            a = a + i;
+        }
+        for (let i = 0; i < 4; i = i + 1) {
+            b = b + i;
+        }
+        assertEq(a, 3);
+        assertEq(b, 6);
+    });
+
+    it("for loop variable shadows an outer variable", fn() {
+        let i = 100;
+        let sum = 0;
+        for (let i = 0; i < 3; i = i + 1) {
+            sum = sum + i;
+        }
+        assertEq(sum, 3);
+        assertEq(i, 100);
+    });
 });
