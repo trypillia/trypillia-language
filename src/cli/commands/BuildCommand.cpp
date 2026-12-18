@@ -65,7 +65,8 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
     {
         positional.push_back(r);
     }
-    std::string outputFile = positional.empty() ? (aotMode ? "app" : "app") : positional[0];
+    std::string outputFile =
+        positional.empty() ? (args.freestanding ? "app.o" : "app") : positional[0];
 
     if (std::filesystem::is_directory(inputFile))
     {
@@ -104,6 +105,23 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
     {
         std::cerr << "Error: failed to compile " << inputFile << std::endl;
         return 1;
+    }
+
+    if (args.freestanding)
+    {
+        trypillia::aot::AOTModule::ObjectOptions oo;
+        oo.freestanding = true;
+        if (!args.entry.empty())
+            oo.entryFunction = args.entry;
+        std::string err;
+        if (!trypillia::aot::AOTModule::compileToObject(function, outputFile, oo, err))
+        {
+            std::cerr << "Freestanding compilation failed: " << err << std::endl;
+            return 1;
+        }
+        std::cout << "Successfully built freestanding object: " << outputFile << " (entry: trypillia_start -> "
+                  << oo.entryFunction << ")" << std::endl;
+        return 0;
     }
 
     if (aotMode)

@@ -21,6 +21,8 @@ struct ParsedArgs
     bool showVersion = false;
     bool coverage = false;
     bool aot = false;
+    bool freestanding = false; // build: bare-metal object output (implies --aot, no linking)
+    std::string entry;         // build --freestanding: entry function (default kmain)
 
     std::optional<std::string> helpForCommand;
 

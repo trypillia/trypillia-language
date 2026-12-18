@@ -58,7 +58,7 @@ static const char *BUILD_HELP =
     R"(trypillia-build - Compile a Trypillia source file into a standalone executable
 
 USAGE:
-    {tryp} build [--aot] <FILE> [OUTPUT]
+    {tryp} build [--aot] [--freestanding [--entry=NAME]] <FILE> [OUTPUT]
 
 OPTIONS:
     --aot                    Compile to native x86-64 machine code instead of
@@ -68,6 +68,15 @@ OPTIONS:
                              Unsupported programs are rejected at build time.
                              Needs libtrypillia_rt.a next to the binary or in
                              $TRYPILLIA_RT_PATH.
+    --freestanding           Bare-metal output (implies --aot): writes a relocatable
+                             ELF64 object (OUTPUT, default app.o) with no VM, libc or
+                             runtime library, and does NOT link it. Only numbers,
+                             booleans, locals, control flow, top-level `fn`
+                             declarations and the hardware intrinsics (mem_read_u8/16/32,
+                             mem_write_u8/16/32, port_in8/16/32, port_out8/16/32,
+                             cpu_cli, cpu_sti, cpu_hlt) are accepted. The object
+                             exports `trypillia_start`, which runs the entry function.
+    --entry=NAME             Entry function for --freestanding (default: kmain).
 
 ARGUMENTS:
     <FILE>                   A .try source file to compile.

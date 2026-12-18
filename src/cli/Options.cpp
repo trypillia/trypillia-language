@@ -65,6 +65,15 @@ std::optional<ParsedArgs> parseArgs(int argc, char **argv)
             {
                 out.aot = true;
             }
+            else if (arg == "--freestanding")
+            {
+                out.aot = true;
+                out.freestanding = true;
+            }
+            else if (arg.rfind("--entry=", 0) == 0)
+            {
+                out.entry = arg.substr(8);
+            }
             else if (isCommandKeyword(arg))
             {
                 if (st == State::ScanFlags)
