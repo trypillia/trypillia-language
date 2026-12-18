@@ -264,6 +264,8 @@ void IROptimizer::optimize(IRFunction &ir)
         case IROp::CallRuntime:
         case IROp::CallRuntimeVoid:
         case IROp::CallDirect:
+        case IROp::CallNative:
+        case IROp::Intrinsic:
         case IROp::MakeClosure:
         case IROp::SetUpvalue:
         case IROp::CloseUpvalue:

@@ -198,9 +198,53 @@ bool IRLowering::collectReachableFunctions(ObjFunction *root, std::vector<ObjFun
     return true;
 }
 
+bool IRLowering::buildFreestandingInfo(ObjFunction *root,
+                                        const std::unordered_map<ObjFunction *, std::string> &funcSymbols,
+                                        FreestandingInfo &out, std::string &outError)
+{
+    out.fnByGlobal.clear();
+    const Chunk *c = root->chunk;
+    for (size_t i = 0; i < c->code.size();)
+    {
+        size_t sz = instructionSize(c, i);
+        if (c->code[i] == static_cast<uint8_t>(OpCode::OP_CLOSURE) && i + sz < c->code.size() &&
+            c->code[i + sz] == static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL))
+        {
+            uint16_t fidx = (static_cast<uint16_t>(c->code[i + 1]) << 8) | c->code[i + 2];
+            ObjFunction *child = c->constants[fidx].asFunction();
+            size_t d = i + sz;
+            uint16_t nidx = (static_cast<uint16_t>(c->code[d + 1]) << 8) | c->code[d + 2];
+            std::string name = c->constants[nidx].asString()->flatten();
+            if (child->upvalueCount != 0)
+            {
+                outError = "function '" + name + "' captures variables; closures are not supported in --freestanding";
+                return false;
+            }
+            auto symIt = funcSymbols.find(child);
+            if (symIt == funcSymbols.end())
+            {
+                outError = "internal error: no symbol for function '" + name + "'";
+                return false;
+            }
+            if (findIntrinsic(name.c_str()))
+            {
+                outError = "function '" + name + "' clashes with a built-in freestanding intrinsic";
+                return false;
+            }
+            FreestandingInfo::Fn fn;
+            fn.symbol = symIt->second;
+            fn.arity = child->arity;
+            fn.maxArity = child->maxArity;
+            out.fnByGlobal[name] = fn;
+        }
+        i += sz;
+    }
+    return true;
+}
+
 bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outError,
                        const std::unordered_map<ObjFunction *, std::string> *funcSymbols,
-                       const std::string &overrideSymbol)
+                       const std::string &overrideSymbol, const FreestandingInfo *fs)
 {
     if (!function || !function->chunk)
     {
@@ -280,6 +324,30 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
     for (int i = 0; i <= function->maxArity; i++)
         localTypes[i] = InferredType::NUMBER;
 
+    // --freestanding: compile-time knowledge about what a stack slot holds when it is
+    // used as the callee of an OP_CALL (a known top-level fn, an intrinsic, or a
+    // function declaration that is about to be bound to its global name).
+    struct CalleeInfo
+    {
+        enum Kind
+        {
+            None,
+            Native,
+            Intr,
+            FnDecl
+        } kind = None;
+        std::string symbol;
+        const IntrinsicInfo *intr = nullptr;
+        int arity = 0;
+        int maxArity = 0;
+        std::string name;
+    };
+    std::vector<CalleeInfo> callee(256);
+    auto fsFail = [&](const std::string &msg) {
+        outError = "--freestanding: " + msg + " (in function '" + function->name + "')";
+        return false;
+    };
+
     int sp = function->maxArity >= 0 ? function->maxArity + 1 : 1;
     // Map bytecode index -> "expected sp at this program point"
     // (used at join points of jumps).
@@ -313,6 +381,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             sp = expectedSp[i];
             typeStack = expectedStackTypes[i];
             reachable = true;
+            for (auto &ci : callee)
+                ci = CalleeInfo{};
         }
 
         // Skip dead bytecode emitted after an unconditional return/jump/loop
@@ -338,6 +408,7 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             }
         }
 
+        const size_t irBefore = out.code.size();
         uint8_t op = c->code[i];
         switch (op)
         {
@@ -388,6 +459,33 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 return false;
             }
             const std::string &name = constant.asString()->flatten();
+            if (fs)
+            {
+                CalleeInfo ci;
+                if (const IntrinsicInfo *ii = findIntrinsic(name.c_str()))
+                {
+                    ci.kind = CalleeInfo::Intr;
+                    ci.intr = ii;
+                }
+                else if (auto fit = fs->fnByGlobal.find(name); fit != fs->fnByGlobal.end())
+                {
+                    ci.kind = CalleeInfo::Native;
+                    ci.symbol = fit->second.symbol;
+                    ci.arity = fit->second.arity;
+                    ci.maxArity = fit->second.maxArity;
+                    ci.name = name;
+                }
+                else
+                {
+                    return fsFail("'" + name + "' is not available (only top-level fn declarations and "
+                                               "intrinsics can be referenced; globals and runtime builtins "
+                                               "need the Trypillia runtime)");
+                }
+                callee[sp] = ci;
+                typeStack[sp] = InferredType::UNKNOWN;
+                sp++;
+                break;
+            }
             int strIdx = out.addStringConstant(name);
             IRInstr ins;
             ins.op = IROp::CallRuntime;
@@ -753,6 +851,14 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             i += 2;
             VMValue constant = c->constants[constantIdx];
             const std::string &name = constant.asString()->flatten();
+            if (fs)
+            {
+                if (sp == 0 || callee[sp - 1].kind != CalleeInfo::FnDecl)
+                    return fsFail("global variable '" + name + "' is not supported; declare it inside a function");
+                callee[sp - 1] = CalleeInfo{};
+                sp--;
+                break;
+            }
             int strIdx = out.addStringConstant(name);
             (void)strIdx;
             IRInstr ins;
@@ -770,6 +876,8 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             i += 2;
             VMValue constant = c->constants[constantIdx];
             const std::string &name = constant.asString()->flatten();
+            if (fs)
+                return fsFail("assignment to global '" + name + "' is not supported");
             int strIdx = out.addStringConstant(name);
             (void)strIdx;
             IRInstr ins;
@@ -854,6 +962,19 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
             {
                 outError = "stack overflow at OP_CLOSURE";
                 return false;
+            }
+            if (fs)
+            {
+                if (child->upvalueCount != 0 || i + 1 >= c->code.size() ||
+                    c->code[i + 1] != static_cast<uint8_t>(OpCode::OP_DEFINE_GLOBAL))
+                    return fsFail("closures and first-class functions are not supported; only top-level fn "
+                                  "declarations (found '" + child->name + "')");
+                CalleeInfo ci;
+                ci.kind = CalleeInfo::FnDecl;
+                callee[sp] = ci;
+                typeStack[sp] = InferredType::CLOSURE;
+                sp++;
+                break;
             }
             std::string upvalDesc;
             upvalDesc.reserve(static_cast<size_t>(child->upvalueCount) * 2);
@@ -1209,6 +1330,56 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
                 outError = "stack underflow at OP_CALL";
                 return false;
             }
+            if (fs)
+            {
+                const CalleeInfo ci = callee[calleeSp];
+                if (ci.kind == CalleeInfo::Intr)
+                {
+                    if (argCount != ci.intr->arity)
+                        return fsFail(std::string("intrinsic '") + ci.intr->name + "' expects " +
+                                      std::to_string(ci.intr->arity) + " argument(s)");
+                    IRInstr ins;
+                    ins.op = IROp::Intrinsic;
+                    ins.immI = static_cast<int>(ci.intr->id);
+                    ins.src1 = calleeSp + 1;
+                    ins.argc = argCount;
+                    ins.dst = ci.intr->returnsValue ? calleeSp : -1;
+                    ins.sourceBytecodeOffset = i;
+                    out.code.push_back(ins);
+                    if (!ci.intr->returnsValue)
+                    {
+                        IRInstr nil;
+                        nil.op = IROp::ConstNum;
+                        nil.dst = calleeSp;
+                        uint64_t nb = QNAN | TAG_NIL;
+                        std::memcpy(&nil.immD, &nb, sizeof(double));
+                        nil.sourceBytecodeOffset = i;
+                        out.code.push_back(nil);
+                    }
+                    typeStack[calleeSp] = ci.intr->returnsValue ? InferredType::NUMBER : InferredType::NIL;
+                }
+                else if (ci.kind == CalleeInfo::Native)
+                {
+                    if (argCount != ci.arity || ci.arity != ci.maxArity)
+                        return fsFail("call to '" + ci.name + "' must pass exactly " + std::to_string(ci.arity) +
+                                      " argument(s); default arguments are not supported");
+                    IRInstr call;
+                    call.op = IROp::CallNative;
+                    call.dst = calleeSp;
+                    call.argc = argCount;
+                    call.symbol = ci.symbol;
+                    call.sourceBytecodeOffset = i;
+                    out.code.push_back(call);
+                    typeStack[calleeSp] = InferredType::UNKNOWN;
+                }
+                else
+                {
+                    return fsFail("indirect calls are not supported; call a top-level fn or an intrinsic by name");
+                }
+                callee[calleeSp] = CalleeInfo{};
+                sp = calleeSp + 1;
+                break;
+            }
             if (hasBaseCase && argCount == 1)
             {
                 int endLabel = out.createLabel();
@@ -1252,6 +1423,19 @@ bool IRLowering::lower(ObjFunction *function, IRFunction &out, std::string &outE
         default:
             outError = std::string("unsupported opcode during IR lowering: ") + std::to_string(op);
             return false;
+        }
+        if (fs)
+        {
+            // A slot's compile-time callee info dies when anything overwrites the slot,
+            // or when the slot drops off the operand stack.
+            for (size_t k = irBefore; k < out.code.size(); ++k)
+            {
+                int d = out.code[k].dst;
+                if (d >= 0 && d < 256 && out.code[k].op != IROp::CallNative)
+                    callee[d] = CalleeInfo{};
+            }
+            for (int k = sp; k < 256; ++k)
+                callee[k] = CalleeInfo{};
         }
         out.frameSlots = std::max(out.frameSlots, sp);
     }

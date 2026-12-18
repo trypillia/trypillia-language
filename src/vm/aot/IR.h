@@ -96,6 +96,15 @@ enum class IROp : uint8_t
     // immI = byte offset within the local's slot (usually 0)
     StoreAddr,
 
+    // Direct call to another AOT function in the same object, using the VM
+    // stack-window convention: callee frame = &slots[dst], args = slots[dst+1..].
+    // No VM, no helpers. Result (xmm0) -> slots[dst]. Used by --freestanding.
+    CallNative,   // dst = symbol(slots[dst+1 .. dst+argc])
+
+    // Bare-metal intrinsic (see Intrinsics.h). immI = Intrinsic id,
+    // src1 = first argument slot, argc = argument count, dst = result slot (or -1).
+    Intrinsic,
+
     Nop,
 };
 

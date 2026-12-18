@@ -4,6 +4,8 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "../Intrinsics.h"
+
 namespace trypillia::aot::x64
 {
 
@@ -615,6 +617,114 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir, TargetAbi abi)
             break;
         }
 
+        case IROp::CallNative: {
+            // Direct call using the VM stack-window convention: the callee's frame
+            // starts at slot `dst` (slot 0 = callee, slots 1.. = arguments).
+            enc.leaRM(win64 ? Reg::RDX : Reg::RSI, Reg::R12, slotOff(ins.dst));
+            enc.movRR(win64 ? Reg::RCX : Reg::RDI, Reg::R13);
+            enc.movRI32(win64 ? Reg::R8 : Reg::RDX, ins.argc);
+            emitCallRuntimeSym(ins.symbol);
+            enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM0);
+            break;
+        }
+
+        case IROp::Intrinsic: {
+            // Bare-metal intrinsics. Number args are checked to be real doubles and
+            // truncated to integers; results are converted back to doubles.
+            // Scratch: RAX, RCX, RDX, RSI, XMM4.
+            auto loadIntArg = [&](int slot, Reg dstReg) {
+                loadRaw(Reg::RAX, slot);
+                jumpIfNotNumber(Reg::RAX, errLabel(0));
+                enc.movsdRM(XReg::XMM4, Reg::R12, slotOff(slot));
+                enc.cvttsd2siRM(Reg::RAX, XReg::XMM4);
+                if (dstReg != Reg::RAX)
+                    enc.movRR(dstReg, Reg::RAX);
+            };
+            auto emitBytes = [&](std::initializer_list<uint8_t> bytes) {
+                for (uint8_t b : bytes)
+                    enc.emitByte(b);
+            };
+            auto storeResultFromRax = [&]() {
+                emitBytes({0xF2, 0x48, 0x0F, 0x2A, 0xE0}); // cvtsi2sd xmm4, rax
+                enc.movsdMR(Reg::R12, slotOff(ins.dst), XReg::XMM4);
+            };
+            switch (static_cast<Intrinsic>(ins.immI))
+            {
+            case Intrinsic::MemRead8:
+                loadIntArg(ins.src1, Reg::RAX);
+                emitBytes({0x0F, 0xB6, 0x00}); // movzx eax, byte [rax]
+                storeResultFromRax();
+                break;
+            case Intrinsic::MemRead16:
+                loadIntArg(ins.src1, Reg::RAX);
+                emitBytes({0x0F, 0xB7, 0x00}); // movzx eax, word [rax]
+                storeResultFromRax();
+                break;
+            case Intrinsic::MemRead32:
+                loadIntArg(ins.src1, Reg::RAX);
+                emitBytes({0x8B, 0x00}); // mov eax, [rax]
+                storeResultFromRax();
+                break;
+            case Intrinsic::MemWrite8:
+                loadIntArg(ins.src1 + 1, Reg::RCX);
+                loadIntArg(ins.src1, Reg::RAX);
+                emitBytes({0x88, 0x08}); // mov [rax], cl
+                break;
+            case Intrinsic::MemWrite16:
+                loadIntArg(ins.src1 + 1, Reg::RCX);
+                loadIntArg(ins.src1, Reg::RAX);
+                emitBytes({0x66, 0x89, 0x08}); // mov [rax], cx
+                break;
+            case Intrinsic::MemWrite32:
+                loadIntArg(ins.src1 + 1, Reg::RCX);
+                loadIntArg(ins.src1, Reg::RAX);
+                emitBytes({0x89, 0x08}); // mov [rax], ecx
+                break;
+            case Intrinsic::PortIn8:
+            case Intrinsic::PortIn16:
+            case Intrinsic::PortIn32:
+                loadIntArg(ins.src1, Reg::RAX);
+                enc.movRR(Reg::RDX, Reg::RAX);
+                enc.xorRR(Reg::RAX, Reg::RAX);
+                if (static_cast<Intrinsic>(ins.immI) == Intrinsic::PortIn8)
+                    emitBytes({0xEC, 0x0F, 0xB6, 0xC0}); // in al,dx ; movzx eax, al
+                else if (static_cast<Intrinsic>(ins.immI) == Intrinsic::PortIn16)
+                    emitBytes({0x66, 0xED, 0x0F, 0xB7, 0xC0}); // in ax,dx ; movzx eax, ax
+                else
+                    emitBytes({0xED}); // in eax,dx
+                storeResultFromRax();
+                break;
+            case Intrinsic::PortOut8:
+            case Intrinsic::PortOut16:
+            case Intrinsic::PortOut32:
+                loadIntArg(ins.src1 + 1, Reg::RCX);
+                loadIntArg(ins.src1, Reg::RAX);
+                enc.movRR(Reg::RDX, Reg::RAX);
+                enc.movRR(Reg::RAX, Reg::RCX);
+                if (static_cast<Intrinsic>(ins.immI) == Intrinsic::PortOut8)
+                    emitBytes({0xEE}); // out dx, al
+                else if (static_cast<Intrinsic>(ins.immI) == Intrinsic::PortOut16)
+                    emitBytes({0x66, 0xEF}); // out dx, ax
+                else
+                    emitBytes({0xEF}); // out dx, eax
+                break;
+            case Intrinsic::CpuCli:
+                enc.emitByte(0xFA);
+                break;
+            case Intrinsic::CpuSti:
+                enc.emitByte(0xFB);
+                break;
+            case Intrinsic::CpuHlt:
+                enc.emitByte(0xF4);
+                break;
+            default:
+                out.ok = false;
+                out.error = "unknown intrinsic id";
+                return out;
+            }
+            break;
+        }
+
         case IROp::Return: {
             if (ins.src1 >= 0)
                 enc.movsdRM(XReg::XMM0, Reg::R12, slotOff(ins.src1));
@@ -685,6 +795,48 @@ BackendResult X64ObjectBackend::compile(const IRFunction &ir, TargetAbi abi)
         }
     }
     enc.patchLabels(byId);
+
+    out.code = enc.code();
+    out.relocs = enc.relocs();
+    out.ok = true;
+    return out;
+}
+
+BackendResult X64ObjectBackend::compileFreestandingStart(const std::string &rootSymbol, const std::string &entrySymbol,
+                                                         uint32_t frameBytes)
+{
+    // extern "C" void trypillia_start(void) -- called from the boot code in 64-bit mode.
+    // Reserves the shadow-stack frame region used by compiled code (the VM "slots"),
+    // runs the top-level script, then calls the entry function. Never returns.
+    BackendResult out;
+    out.entrySymbol = "trypillia_start";
+    Encoder enc;
+
+    uint32_t frame = (frameBytes + 15u) & ~15u;
+    enc.emitByte(0xFA); // cli
+    // sub rsp, frame + 8   (entry rsp = 8 mod 16; leaves rsp 16-byte aligned for calls)
+    enc.emitByte(0x48);
+    enc.emitByte(0x81);
+    enc.emitByte(0xEC);
+    enc.emitU32(frame + 8u);
+
+    auto callWithFrame = [&](const std::string &sym) {
+        enc.emitByte(0x31); // xor edi, edi   (vm = null)
+        enc.emitByte(0xFF);
+        enc.emitByte(0x48); // mov rsi, rsp   (frame base)
+        enc.emitByte(0x89);
+        enc.emitByte(0xE6);
+        enc.emitByte(0x31); // xor edx, edx   (argc = 0)
+        enc.emitByte(0xD2);
+        enc.callSymbol(sym);
+    };
+    callWithFrame(rootSymbol);
+    callWithFrame(entrySymbol);
+
+    enc.emitByte(0xFA); // .hang: cli
+    enc.emitByte(0xF4); //        hlt
+    enc.emitByte(0xEB); //        jmp .hang
+    enc.emitByte(0xFC);
 
     out.code = enc.code();
     out.relocs = enc.relocs();

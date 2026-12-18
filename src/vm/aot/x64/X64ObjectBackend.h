@@ -73,6 +73,11 @@ class X64ObjectBackend
     // via `trypillia_aot_set_entry_fn` and tail-delegates to `trypillia_aot_main`.
     static BackendResult compileMainStub(const std::string &entrySymbol, TargetAbi abi = kDefaultTargetAbi);
 
+    // Bare-metal start stub (SysV, x86-64): `trypillia_start` reserves a slot frame of
+    // `frameBytes` on the stack, calls the root script and then `entrySymbol`, and halts.
+    static BackendResult compileFreestandingStart(const std::string &rootSymbol, const std::string &entrySymbol,
+                                                  uint32_t frameBytes);
+
   private:
     // Implementation lives in X64ObjectBackend.cpp. We don't expose
     // the per-instruction emitters because the IR-to-x86 translation

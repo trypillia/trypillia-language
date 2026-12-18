@@ -1,3 +1,4 @@
+#include "../../vm/aot/Intrinsics.h"
 #include "Core.h"
 
 #include <time.h>
@@ -305,6 +306,9 @@ void registerSymbols(SymbolTable *scope)
     };
     addFunc("print");
     addFunc("input");
+    // Bare-metal intrinsics (only meaningful with `build --aot --freestanding`).
+    for (const auto &intr : trypillia::aot::kIntrinsics)
+        addFunc(intr.name);
 
     auto addClass = [&](const std::string &name) {
         Symbol sym;
