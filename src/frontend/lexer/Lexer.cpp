@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "Lexer.h"
 
 #include <cctype>
@@ -373,6 +374,28 @@ Token Lexer::identifier(int startColumn)
 Token Lexer::number(int startColumn)
 {
     size_t start = currentIndex - 1;
+
+    // Hexadecimal (0x1F) and binary (0b101) integer literals. The token text is
+    // normalised to the decimal value, so every later stage (which parses the
+    // lexeme as a decimal double) works unchanged. Exact up to 2^53.
+    if (source[start] == '0' && (peek() == 'x' || peek() == 'X' || peek() == 'b' || peek() == 'B'))
+    {
+        const bool hex = (peek() == 'x' || peek() == 'X');
+        const char next = peekNext();
+        const bool validDigit = hex ? std::isxdigit(static_cast<unsigned char>(next)) != 0 : (next == '0' || next == '1');
+        if (validDigit)
+        {
+            advance(); // 'x' / 'b'
+            size_t digitsStart = currentIndex;
+            while (hex ? std::isxdigit(static_cast<unsigned char>(peek())) != 0 : (peek() == '0' || peek() == '1'))
+            {
+                advance();
+            }
+            unsigned long long value =
+                std::strtoull(source.substr(digitsStart, currentIndex - digitsStart).c_str(), nullptr, hex ? 16 : 2);
+            return {TokenType::NUMBER, std::to_string(value), line, startColumn};
+        }
+    }
 
     while (std::isdigit(peek()))
     {
