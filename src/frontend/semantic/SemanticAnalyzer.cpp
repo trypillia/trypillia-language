@@ -455,7 +455,9 @@ class SemanticVisitor : public ASTVisitor
             field->accept(this);
         for (auto &method : node->methods)
             method->accept(this);
+        SymbolTable *old = currentScope;
         currentScope = currentScope->getParent();
+        delete old;
     }
 
     void visit(InterfaceNode *node) override
