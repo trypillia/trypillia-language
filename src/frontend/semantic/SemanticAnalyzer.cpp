@@ -312,6 +312,9 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(ForStmt *node) override
     {
+        // The loop header (e.g. `let i`) lives in its own scope, matching
+        // BytecodeCompiler::visit(ForStmt) which calls beginScope()/endScope().
+        currentScope = new SymbolTable(currentScope);
         if (node->initializer)
             node->initializer->accept(this);
         if (node->condition)
@@ -319,6 +322,9 @@ class SemanticVisitor : public ASTVisitor
         if (node->increment)
             node->increment->accept(this);
         node->body->accept(this);
+        SymbolTable *old = currentScope;
+        currentScope = currentScope->getParent();
+        delete old;
     }
 
     void visit(ForeachStmt *node) override
