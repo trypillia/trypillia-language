@@ -617,6 +617,66 @@ static void runErrorTests()
     trypillia_vm_destroy(vm);
 }
 
+static trypillia_status_t evalOnFreshVm(const char *source, std::vector<std::string> &out)
+{
+    trypillia_vm_t *vm = trypillia_vm_create();
+    assert(vm != nullptr);
+    trypillia_set_print_callback(vm, testPrintCallback, &out);
+    trypillia_status_t st = trypillia_eval(vm, source, "forward_ref.try");
+    trypillia_vm_destroy(vm);
+    return st;
+}
+
+static void runForwardReferenceTests()
+{
+    std::vector<std::string> out;
+
+    // Globals are late bound inside function bodies: a function may call another one declared below it.
+    out.clear();
+    assert(evalOnFreshVm(R"TRY(
+        fn isEven(n) { if (n == 0) return true; return isOdd(n - 1); }
+        fn isOdd(n) { if (n == 0) return false; return isEven(n - 1); }
+        print("mutual", isEven(10), isOdd(7), isEven(7));
+    )TRY",
+                         out) == TRYPILLIA_OK);
+    assert(out.size() == 1 && out[0] == "mutual true true false");
+
+    // ...and the same for a global variable, a class, a method and a lambda.
+    out.clear();
+    assert(evalOnFreshVm(R"TRY(
+        fn readLater() { return later; }
+        class A {
+            fn go() { return helper(); }
+            fn make() { return B(); }
+        }
+        let viaLambda = fn() { return lambdaTarget(); };
+        fn helper() { return 9; }
+        class B { fn v() { return 3; } }
+        fn lambdaTarget() { return 4; }
+        let later = 5;
+        print("late", readLater(), A().go(), A().make().v(), viaLambda());
+    )TRY",
+                         out) == TRYPILLIA_OK);
+    assert(out.size() == 1 && out[0] == "late 5 9 3 4");
+
+    // A deferred reference is still checked once the whole program has been analysed.
+    out.clear();
+    assert(evalOnFreshVm("fn f() { return nope; }\nprint(1);", out) == TRYPILLIA_ERR_COMPILE);
+    assert(evalOnFreshVm("class C { fn m() { return nope(); } }\nprint(1);", out) == TRYPILLIA_ERR_COMPILE);
+    assert(evalOnFreshVm("let g = fn() { return nope; };\nprint(1);", out) == TRYPILLIA_ERR_COMPILE);
+    assert(out.empty());
+
+    // Straight-line code still has to declare a name before using it.
+    assert(evalOnFreshVm("print(early());\nfn early() { return 1; }", out) == TRYPILLIA_ERR_COMPILE);
+    assert(evalOnFreshVm("let top = later;\nlet later = 1;", out) == TRYPILLIA_ERR_COMPILE);
+    assert(out.empty());
+
+    // A deferred reference is still checked for constness.
+    assert(evalOnFreshVm("fn set() { fixed = 2; }\nconst let fixed = 1;\nset();", out) == TRYPILLIA_ERR_COMPILE);
+    assert(evalOnFreshVm("fn bump() { fixed++; }\nconst let fixed = 1;\nbump();", out) == TRYPILLIA_ERR_COMPILE);
+    assert(out.empty());
+}
+
 static void runCallAndGlobalTests()
 {
     trypillia_vm_t *vm = trypillia_vm_create();
@@ -1249,6 +1309,7 @@ int main()
     runBudgetTests();
     runMemoryTests();
     runErrorTests();
+    runForwardReferenceTests();
     runCallAndGlobalTests();
     runStackUnwindTests();
     runMultiVmIsolationTests();

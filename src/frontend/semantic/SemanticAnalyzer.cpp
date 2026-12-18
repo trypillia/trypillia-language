@@ -3,6 +3,8 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "../../native/StdLib.h"
 #include "../../utils/ErrorHandling.h"
@@ -18,7 +20,28 @@ class SemanticVisitor : public ASTVisitor
     std::unordered_set<std::string> *loadedModules = nullptr;
 
   private:
+    enum class UseKind
+    {
+        Read,   // x
+        Assign, // x = ..., x += ...
+        Modify  // ++x, x++
+    };
+
+    // A reference to a name that was not declared yet when it was visited inside
+    // a function body. Globals are looked up at call time, so such a reference is
+    // valid as long as the name is a global by the end of the program.
+    struct DeferredUse
+    {
+        std::string name;     // name as resolved in the namespace at the point of use
+        std::string fallback; // global-namespace spelling, tried if `name` is not found
+        std::string lexeme;   // name as written, for diagnostics
+        UseKind kind;
+    };
+
     SymbolTable *currentScope;
+    SymbolTable *rootScope;
+    int functionDepth = 0;
+    std::vector<DeferredUse> deferredUses;
     std::string currentNamespace = "";
     std::map<std::string, std::string> useAliases;
 
@@ -44,10 +67,54 @@ class SemanticVisitor : public ASTVisitor
         return name;
     }
 
+    void reportUse(const Symbol *symbol, const std::string &lexeme, UseKind kind)
+    {
+        if (!symbol)
+        {
+            ErrorHandling::reportError("Undefined variable '" + lexeme + "'");
+        }
+        else if (symbol->isConst && kind == UseKind::Assign)
+        {
+            ErrorHandling::reportError("Cannot assign to const variable '" + lexeme + "'");
+        }
+        else if (symbol->isConst && kind == UseKind::Modify)
+        {
+            ErrorHandling::reportError("Cannot modify const variable '" + lexeme + "'");
+        }
+    }
+
+    void checkUse(const std::string &lexeme, UseKind kind)
+    {
+        std::string name = resolveName(lexeme);
+        Symbol *symbol = currentScope->resolve(name);
+        if (!symbol && functionDepth > 0)
+        {
+            bool namespaced =
+                !useAliases.count(lexeme) && !currentNamespace.empty() && lexeme.find('.') == std::string::npos;
+            deferredUses.push_back({name, namespaced ? lexeme : name, lexeme, kind});
+            return;
+        }
+        reportUse(symbol, lexeme, kind);
+    }
+
   public:
-    SemanticVisitor(SymbolTable *scope) : currentScope(scope)
+    SemanticVisitor(SymbolTable *scope) : currentScope(scope), rootScope(scope)
     {
         StdLib::registerSymbols(currentScope);
+    }
+
+    // Resolves the references deferred by checkUse() now that every global of
+    // the program (including loaded modules) has been declared.
+    void finish()
+    {
+        for (const auto &use : deferredUses)
+        {
+            Symbol *symbol = rootScope->resolve(use.name);
+            if (!symbol && use.fallback != use.name)
+                symbol = rootScope->resolve(use.fallback);
+            reportUse(symbol, use.lexeme, use.kind);
+        }
+        deferredUses.clear();
     }
 
     ~SemanticVisitor()
@@ -75,49 +142,19 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(VariableExpr *node) override
     {
-        std::string name = resolveName(node->name.lexeme);
-        Symbol *symbol = currentScope->resolve(name);
-        if (!symbol)
-        {
-            std::string error = "Undefined variable '" + node->name.lexeme + "'";
-            ErrorHandling::reportError(error);
-        }
+        checkUse(node->name.lexeme, UseKind::Read);
     }
 
     void visit(AssignExpr *node) override
     {
         node->value->accept(this);
-
-        std::string name = resolveName(node->name.lexeme);
-        Symbol *symbol = currentScope->resolve(name);
-        if (!symbol)
-        {
-            std::string error = "Undefined variable '" + node->name.lexeme + "'";
-            ErrorHandling::reportError(error);
-        }
-        else if (symbol->isConst)
-        {
-            std::string error = "Cannot assign to const variable '" + node->name.lexeme + "'";
-            ErrorHandling::reportError(error);
-        }
+        checkUse(node->name.lexeme, UseKind::Assign);
     }
 
     void visit(CompoundAssignExpr *node) override
     {
         node->value->accept(this);
-
-        std::string name = resolveName(node->name.lexeme);
-        Symbol *symbol = currentScope->resolve(name);
-        if (!symbol)
-        {
-            std::string error = "Undefined variable '" + node->name.lexeme + "'";
-            ErrorHandling::reportError(error);
-        }
-        else if (symbol->isConst)
-        {
-            std::string error = "Cannot assign to const variable '" + node->name.lexeme + "'";
-            ErrorHandling::reportError(error);
-        }
+        checkUse(node->name.lexeme, UseKind::Assign);
     }
 
     void visit(ParenExprNode *node) override
@@ -135,18 +172,7 @@ class SemanticVisitor : public ASTVisitor
                 ErrorHandling::reportError("Invalid prefix expression target");
                 return;
             }
-            std::string name = resolveName(var->name.lexeme);
-            Symbol *symbol = currentScope->resolve(name);
-            if (!symbol)
-            {
-                std::string error = "Undefined variable '" + var->name.lexeme + "'";
-                ErrorHandling::reportError(error);
-            }
-            else if (symbol->isConst)
-            {
-                std::string error = "Cannot modify const variable '" + var->name.lexeme + "'";
-                ErrorHandling::reportError(error);
-            }
+            checkUse(var->name.lexeme, UseKind::Modify);
             return;
         }
         node->right->accept(this);
@@ -154,18 +180,7 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(PostfixExpr *node) override
     {
-        std::string name = resolveName(node->name.lexeme);
-        Symbol *symbol = currentScope->resolve(name);
-        if (!symbol)
-        {
-            std::string error = "Undefined variable '" + node->name.lexeme + "'";
-            ErrorHandling::reportError(error);
-        }
-        else if (symbol->isConst)
-        {
-            std::string error = "Cannot modify const variable '" + node->name.lexeme + "'";
-            ErrorHandling::reportError(error);
-        }
+        checkUse(node->name.lexeme, UseKind::Modify);
     }
 
     void visit(TernaryExpr *node) override
@@ -366,6 +381,7 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(LambdaExpr *node) override
     {
+        ++functionDepth;
         currentScope = new SymbolTable(currentScope);
         for (const auto &param : node->params)
         {
@@ -384,6 +400,7 @@ class SemanticVisitor : public ASTVisitor
         SymbolTable *old = currentScope;
         currentScope = currentScope->getParent();
         delete old;
+        --functionDepth;
     }
 
     void visit(FunctionNode *node) override
@@ -400,6 +417,7 @@ class SemanticVisitor : public ASTVisitor
         functionSymbol.isConst = true;
         currentScope->define(functionSymbol);
 
+        ++functionDepth;
         currentScope = new SymbolTable(currentScope);
         for (const auto &param : node->params)
         {
@@ -417,6 +435,7 @@ class SemanticVisitor : public ASTVisitor
         SymbolTable *old = currentScope;
         currentScope = currentScope->getParent();
         delete old;
+        --functionDepth;
     }
 
     void visit(FieldDeclNode *node) override
@@ -602,5 +621,6 @@ SymbolTable *SemanticAnalyzer::analyze(ASTNode *ast)
     visitor.currentFilename = this->currentFilename;
     visitor.loadedModules = &loadedModules;
     ast->accept(&visitor);
+    visitor.finish();
     return globals;
 }
