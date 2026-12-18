@@ -1,0 +1,3 @@
+fn kmain() {
+    port_out8(0xF4);
+}

@@ -278,6 +278,12 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") A
     add_test(NAME trypillia_aot_differential
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/run_aot_tests.sh
                 $<TARGET_FILE:trypillia> $<TARGET_FILE:trypillia_rt>)
+    # Bare-metal (--freestanding) tests: reject tests always run; the QEMU boot tests
+    # are skipped by the script when nasm/ld/objcopy/qemu-system-x86_64 are missing.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME trypillia_baremetal
+            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/baremetal_tests/run_baremetal_tests.sh $<TARGET_FILE:trypillia>)
+    endif()
     if(CMAKE_CROSSCOMPILING AND CMAKE_CROSSCOMPILING_EMULATOR)
         string(REPLACE ";" " " TRYPILLIA_EMU_STR "${CMAKE_CROSSCOMPILING_EMULATOR}")
         set_tests_properties(trypillia_aot_differential PROPERTIES

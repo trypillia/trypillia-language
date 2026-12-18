@@ -1,0 +1,45 @@
+fn putc(c) {
+    port_out8(0x3F8, c);
+}
+
+fn put_num(n) {
+    if (n >= 10) {
+        put_num((n - n % 10) / 10);
+    }
+    putc(48 + n % 10);
+}
+
+fn gcd(a, b) {
+    while (b != 0) {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+fn fact(n) {
+    if (n <= 1) {
+        return 1;
+    }
+    return n * fact(n - 1);
+}
+
+fn sum3(a, b, c) {
+    return a + b + c;
+}
+
+// defined after its use in kmain: order of top-level fns does not matter
+fn kmain() {
+    put_num(gcd(1071, 462));
+    putc(10);
+    put_num(fact(10));
+    putc(10);
+    mem_write_u8(0x300020, 41);
+    put_num(sum3(fact(3), gcd(12, 18), mem_read_u8(0x300020) + 1));
+    putc(10);
+    port_out8(0xF4, 0);
+    while (true) {
+        cpu_hlt();
+    }
+}

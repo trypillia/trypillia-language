@@ -1,0 +1,4 @@
+fn kmain() {
+    let x = 1;
+    let f = fn() { return x; };
+}

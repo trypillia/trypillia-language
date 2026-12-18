@@ -1,0 +1,4 @@
+let counter = 0;
+fn kmain() {
+    port_out8(0xF4, 0);
+}

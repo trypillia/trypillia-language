@@ -1,0 +1,6 @@
+fn f(a, b = 2) {
+    return a + b;
+}
+fn kmain() {
+    f(1);
+}

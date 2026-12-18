@@ -1,0 +1,59 @@
+fn putc(c) {
+    port_out8(0x3F8, c);
+}
+
+fn put_num(n) {
+    if (n >= 10) {
+        put_num((n - n % 10) / 10);
+    }
+    putc(48 + n % 10);
+}
+
+fn nl() {
+    putc(10);
+}
+
+fn kmain() {
+    mem_write_u32(0x300000, 0xDEADBEEF);
+    put_num(mem_read_u8(0x300000));
+    nl();
+    put_num(mem_read_u16(0x300002));
+    nl();
+    put_num(mem_read_u32(0x300000));
+    nl();
+
+    mem_write_u8(0x300010, 300);
+    put_num(mem_read_u8(0x300010));
+    nl();
+
+    let sum = 0;
+    for (let i = 1; i <= 100; i = i + 1) {
+        sum = sum + i;
+    }
+    put_num(sum);
+    nl();
+
+    put_num(0xF0 | 0x0F);
+    nl();
+    put_num((1 << 10) ^ 1);
+    nl();
+    put_num(0xFF & 0x3C);
+    nl();
+    put_num(0b1011);
+    nl();
+
+    let k = 0;
+    while (true) {
+        k = k + 7;
+        if (k > 50) {
+            break;
+        }
+    }
+    put_num(k);
+    nl();
+
+    port_out8(0xF4, 0);
+    while (true) {
+        cpu_hlt();
+    }
+}
