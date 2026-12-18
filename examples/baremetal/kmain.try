@@ -1,0 +1,54 @@
+// Bare-metal Trypillia: runs without an OS, VM or libc.
+//   runtime/freestanding/build.sh trypillia examples/baremetal/kmain.try out/
+//   qemu-system-x86_64 -kernel out/kernel.elf -serial stdio -display none \
+//       -device isa-debug-exit,iobase=0xf4,iosize=0x04
+
+fn serial_putc(c) {
+    port_out8(0x3F8, c);
+}
+
+fn print_num(n) {
+    if (n >= 10) {
+        print_num((n - n % 10) / 10);
+    }
+    serial_putc(48 + n % 10);
+}
+
+fn fib(n) {
+    if (n < 2) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn vga_put(col, ch) {
+    // white on blue, row 0
+    mem_write_u16(0xB8000 + col * 2, 0x1F00 + ch);
+}
+
+fn kmain() {
+    // "Trypillia" on the VGA text screen
+    vga_put(0, 84);
+    vga_put(1, 114);
+    vga_put(2, 121);
+    vga_put(3, 112);
+    vga_put(4, 105);
+    vga_put(5, 108);
+    vga_put(6, 108);
+    vga_put(7, 105);
+    vga_put(8, 97);
+
+    // read it back through memory and echo the first char on the serial port
+    serial_putc(mem_read_u8(0xB8000));
+    serial_putc(58);
+    serial_putc(32);
+
+    print_num(fib(20));
+    serial_putc(10);
+
+    // 0xF4 = QEMU isa-debug-exit: exit code is (value << 1) | 1
+    port_out8(0xF4, 0);
+    while (true) {
+        cpu_hlt();
+    }
+}
