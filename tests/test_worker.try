@@ -1,0 +1,21 @@
+describe("Worker", fn() {
+    it("echoes a message back to the main thread", fn() {
+        let w = Worker.create("tests/fixtures/worker_echo.try").unwrap();
+        w.send("hi");
+        let reply = w.receive();
+        assertEq(reply.isOk, true);
+        assertEq(reply.value, "echo:hi");
+    });
+
+    it("runs several workers one after another", fn() {
+        let ok = 0;
+        for (let i = 0; i < 5; i = i + 1) {
+            let w = Worker.create("tests/fixtures/worker_echo.try").unwrap();
+            w.send("x");
+            if (w.receive().value == "echo:x") {
+                ok = ok + 1;
+            }
+        }
+        assertEq(ok, 5);
+    });
+});

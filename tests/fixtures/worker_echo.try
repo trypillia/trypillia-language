@@ -1,0 +1,6 @@
+// Fixture for tests/test_worker.try. The test runner also executes this file on its
+// own, outside a worker, where selfReceive() returns an error, so guard the access.
+let msg = Worker.selfReceive();
+if (msg.isOk) {
+    Worker.selfSend("echo:" + msg.value);
+}

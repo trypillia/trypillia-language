@@ -95,6 +95,9 @@ class VM
 
     bool suppressRuntimeErrors = false;
     bool collectCoverage = false;
+    // Set while ~VM releases the heap, so native objects know they are being torn down
+    // together with the whole VM rather than collected by the GC.
+    bool tearingDown = false;
 #ifndef TRYPILLIA_EMBEDDED
     jmp_buf assertJmpBuf;
     bool assertJumpEnabled = false;

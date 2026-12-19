@@ -234,9 +234,12 @@ struct ObjFunction : public Obj
     void *jitAddr = nullptr;
     int jitFrameSlots = 0;
 
-    ObjFunction() : Obj(ObjType::OBJ_FUNCTION), arity(0), maxArity(0), upvalueCount(0), callCount(0), jitAddr(nullptr)
+    ObjFunction()
+        : Obj(ObjType::OBJ_FUNCTION), arity(0), maxArity(0), chunk(nullptr), upvalueCount(0), callCount(0),
+          jitAddr(nullptr)
     {
     }
+    ~ObjFunction() override; // owns `chunk`; defined below, once Chunk is complete
 };
 
 struct ObjUpvalue : public Obj
@@ -308,5 +311,10 @@ class Chunk
         std::fill(coverage.begin(), coverage.end(), 0);
     }
 };
+
+inline ObjFunction::~ObjFunction()
+{
+    delete chunk;
+}
 
 #endif // TRYPILLIA_CHUNK_H

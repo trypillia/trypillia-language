@@ -98,7 +98,14 @@ static VMValue workerCreate(int argCount, VMValue *args)
         d->channel->isAlive = false;
         d->channel->mtwCond.notify_all();
         if (d->thread.joinable())
-            d->thread.join();
+        {
+            // When the whole VM is being destroyed (normally at process exit), do not wait for a
+            // worker that may never stop on its own; it has been told to stop and ends by itself.
+            if (currentVM && currentVM->tearingDown)
+                d->thread.detach();
+            else
+                d->thread.join();
+        }
         delete d;
     };
 

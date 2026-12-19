@@ -150,12 +150,14 @@ VM::VM()
 
 VM::~VM()
 {
-#ifdef TRYPILLIA_EMBEDDED
+    tearingDown = true;
     globals.clear();
     frames.clear();
     microtaskQueue.clear();
     promiseMicrotasks.clear();
     openUpvalues = nullptr;
+    // Every heap object was linked into `objects` by Obj::Obj, so this releases the
+    // natives registered by StdLib::registerAll, compiled functions and script data.
     while (objects)
     {
         Obj *next = objects->nextObj;
@@ -164,7 +166,6 @@ VM::~VM()
     }
     if (currentVM == this)
         currentVM = nullptr;
-#endif
     if (stack)
     {
         if (stackIsMMap)
