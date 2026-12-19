@@ -258,6 +258,7 @@ int main(int argc, char **argv)
         Compiler compiler;
         compiler.currentFilename = path;
         ObjFunction *function = compiler.compile(ast, globals);
+        delete ast;
         delete globals;
 
         if (!function)
@@ -403,6 +404,7 @@ int main(int argc, char **argv)
                                 Compiler compiler;
                                 compiler.currentFilename = pathStr;
                                 ObjFunction *function = compiler.compile(ast, globals);
+                                delete ast;
                                 delete globals;
                                 if (function)
                                 {

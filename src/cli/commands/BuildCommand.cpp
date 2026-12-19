@@ -96,6 +96,7 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
     compiler.currentFilename = inputFile;
     ObjFunction *function = compiler.compile(ast, globals);
 
+    delete ast;
     if (globals)
     {
         delete globals;

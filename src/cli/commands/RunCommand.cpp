@@ -62,6 +62,8 @@ int runCommand(const ParsedArgs &args, const std::string &programName, const std
     compiler.currentFilename = inputFile;
     ObjFunction *function = compiler.compile(ast, globals);
 
+    // The bytecode does not refer back to the AST or the symbol table.
+    delete ast;
     if (globals)
     {
         delete globals;

@@ -64,11 +64,13 @@ static void workerThreadEntry(std::string scriptPath, std::shared_ptr<WorkerChan
     ASTNode *ast = parser.parse();
 
     SemanticAnalyzer semanticAnalyzer;
-    semanticAnalyzer.analyze(ast);
+    SymbolTable *globals = semanticAnalyzer.analyze(ast);
 
     Compiler compiler;
     compiler.currentFilename = scriptPath;
     auto function = compiler.compile(ast);
+    delete ast;
+    delete globals;
     if (function)
     {
         vm.interpret(function);
