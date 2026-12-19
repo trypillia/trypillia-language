@@ -1,5 +1,7 @@
 #include "Worker.h"
 
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
@@ -29,7 +31,13 @@ struct WorkerChannel
     std::mutex wtmMutex;
     std::condition_variable wtmCond;
 
-    bool isAlive = true;
+    // Written by both the owner thread and the worker thread.
+    std::atomic<bool> isAlive{true};
+
+    // Set once the worker thread has finished, after its VM has been torn down.
+    std::mutex doneMutex;
+    std::condition_variable doneCond;
+    bool done = false;
 };
 
 struct WorkerData
@@ -43,6 +51,20 @@ thread_local std::shared_ptr<WorkerChannel> currentWorkerChannel = nullptr;
 static void workerThreadEntry(std::string scriptPath, std::shared_ptr<WorkerChannel> channel)
 {
     currentWorkerChannel = channel;
+
+    // Declared before the VM so that it runs after the VM has been destroyed.
+    struct DoneSignal
+    {
+        std::shared_ptr<WorkerChannel> channel;
+        ~DoneSignal()
+        {
+            {
+                std::lock_guard<std::mutex> lock(channel->doneMutex);
+                channel->done = true;
+            }
+            channel->doneCond.notify_all();
+        }
+    } doneSignal{channel};
 
     VM vm;
     StdLib::registerAll(&vm);
@@ -97,16 +119,32 @@ static VMValue workerCreate(int argCount, VMValue *args)
     instance->nativeData = data;
     instance->freeFn = [](void *ptr) {
         WorkerData *d = static_cast<WorkerData *>(ptr);
-        d->channel->isAlive = false;
+        {
+            // Change the flag under the mutex the worker waits on, or it could miss the wake-up.
+            std::lock_guard<std::mutex> lock(d->channel->mtwMutex);
+            d->channel->isAlive = false;
+        }
         d->channel->mtwCond.notify_all();
         if (d->thread.joinable())
         {
-            // When the whole VM is being destroyed (normally at process exit), do not wait for a
-            // worker that may never stop on its own; it has been told to stop and ends by itself.
             if (currentVM && currentVM->tearingDown)
-                d->thread.detach();
+            {
+                // The whole VM is being destroyed, normally at process exit. Give a worker that
+                // honours the stop request a moment to finish, so no thread is still running while
+                // the process shuts down, but do not hang on one that never stops by itself.
+                std::unique_lock<std::mutex> lock(d->channel->doneMutex);
+                bool finished = d->channel->doneCond.wait_for(lock, std::chrono::milliseconds(500),
+                                                              [&d] { return d->channel->done; });
+                lock.unlock();
+                if (finished)
+                    d->thread.join();
+                else
+                    d->thread.detach();
+            }
             else
+            {
                 d->thread.join();
+            }
         }
         delete d;
     };
