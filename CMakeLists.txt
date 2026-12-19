@@ -267,6 +267,12 @@ enable_testing()
 if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64|ARM64|arm|armv7l|armv7")
     add_test(NAME trypillia_unit COMMAND trypillia-test tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # The CLI only prints analyzer errors and keeps going, so check the output explicitly:
+    # mutual recursion between top-level functions must analyse cleanly.
+    add_test(NAME trypillia_fn_recursion_analysis
+             COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/fn_recursion.try)
+    set_tests_properties(trypillia_fn_recursion_analysis PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Error:;Panic:")
     if(TRYPILLIA_HAS_JIT_FPU)
         add_test(NAME trypillia_jit_returned_closure
             COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jit_closure.try)
