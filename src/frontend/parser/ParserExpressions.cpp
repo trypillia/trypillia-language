@@ -580,6 +580,7 @@ ExprNode *Parser::parseStatic(ExprNode *left, bool canAssign)
         throw std::runtime_error("Static access requires a class name");
     }
     Token className = dynamic_cast<VariableExpr *>(left)->name;
+    delete left; // only its token is needed
     Token colonColon = previousToken;
     Token member = currentToken;
     consume(TokenType::IDENTIFIER);
@@ -610,7 +611,9 @@ ExprNode *Parser::parsePostfix(ExprNode *left, bool canAssign)
     Token op = previousToken;
     if (VariableExpr *varExpr = dynamic_cast<VariableExpr *>(left))
     {
-        return new PostfixExpr(varExpr->name, op);
+        ExprNode *node = new PostfixExpr(varExpr->name, op);
+        delete left;
+        return node;
     }
     else
     {
@@ -641,30 +644,43 @@ ExprNode *Parser::parseAssignment(ExprNode *left, bool canAssign)
 
     if (op.type == TokenType::ASSIGN)
     {
+        // The target node (`left`) is replaced by the assignment node, which keeps only its
+        // tokens and takes over its children. Detach the children before deleting the shell.
+        ExprNode *node = nullptr;
         if (VariableExpr *varExpr = dynamic_cast<VariableExpr *>(left))
         {
-            return new AssignExpr(varExpr->name, op, value);
+            node = new AssignExpr(varExpr->name, op, value);
         }
         else if (GetExpr *getExpr = dynamic_cast<GetExpr *>(left))
         {
-            return new SetExpr(getExpr->object, getExpr->dot, getExpr->name, op, value);
+            node = new SetExpr(getExpr->object, getExpr->dot, getExpr->name, op, value);
+            getExpr->object = nullptr;
         }
         else if (IndexGetExpr *idxExpr = dynamic_cast<IndexGetExpr *>(left))
         {
-            return new IndexSetExpr(idxExpr->object, idxExpr->leftBracket, idxExpr->index, idxExpr->rightBracket, op,
+            node = new IndexSetExpr(idxExpr->object, idxExpr->leftBracket, idxExpr->index, idxExpr->rightBracket, op,
                                     value);
+            idxExpr->object = nullptr;
+            idxExpr->index = nullptr;
         }
         else if (StaticGetExpr *statExpr = dynamic_cast<StaticGetExpr *>(left))
         {
-            return new StaticSetExpr(statExpr->className, statExpr->colonColon, statExpr->memberName, op, value);
+            node = new StaticSetExpr(statExpr->className, statExpr->colonColon, statExpr->memberName, op, value);
         }
-        throw std::runtime_error("Invalid assignment target");
+        if (!node)
+        {
+            throw std::runtime_error("Invalid assignment target");
+        }
+        delete left;
+        return node;
     }
     else
     {
         if (VariableExpr *varExpr = dynamic_cast<VariableExpr *>(left))
         {
-            return new CompoundAssignExpr(varExpr->name, op, value);
+            ExprNode *node = new CompoundAssignExpr(varExpr->name, op, value);
+            delete left;
+            return node;
         }
         throw std::runtime_error("Invalid compound assignment target");
     }
