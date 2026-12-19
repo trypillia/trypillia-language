@@ -129,12 +129,12 @@ jobs:
             arch: armhf
             triplet: arm-linux-gnueabihf
             toolchain: cmake/toolchain-armhf.cmake
-            emu: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf:/usr/arm-linux-gnueabihf/lib
+            emu: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf
           - name: armv6-hf
             arch: armhf
             triplet: arm-linux-gnueabihf
             toolchain: cmake/toolchain-armv6-hf.cmake
-            emu: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf:/usr/arm-linux-gnueabihf/lib
+            emu: qemu-arm -L /usr/arm-linux-gnueabihf -E LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf
           - name: armeabi-v7a
             arch: armel
             triplet: arm-linux-gnueabi
