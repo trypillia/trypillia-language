@@ -1,0 +1,14 @@
+// A `fn` statement defines a global when it runs, wherever it is written, so functions
+// declared inside another one can call each other and be called once it has run.
+fn outer() {
+    fn a() { return b(); }
+    fn b() { return 1; }
+    return a();
+}
+print(outer());
+print(b());
+
+// Calling one before its own declaration has run is still reported when it is plain
+// top-level code.
+print(topLater()); // expect: error
+fn topLater() { return 1; }

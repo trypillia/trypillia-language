@@ -608,11 +608,15 @@ class SemanticVisitor : public ASTVisitor
             functionSymbol.minArgs = minArgs;
             functionSymbol.maxArgs = maxArgs;
         }
-        if (!currentScope->define(functionSymbol))
+        // Running a `fn` statement defines a global, wherever the statement is (a function
+        // declared inside another one is callable from anywhere once that one has run), so
+        // only methods stay in the scope around them.
+        SymbolTable *declarationScope = isMethod ? currentScope : rootScope;
+        if (!declarationScope->define(functionSymbol))
         {
-            // Declared twice in one scope: which declaration a call reaches depends on when it
+            // Declared more than once: which declaration a call reaches depends on when it
             // runs, so stop checking calls to this name.
-            if (Symbol *existing = currentScope->resolve(actualName))
+            if (Symbol *existing = declarationScope->resolve(actualName))
                 existing->minArgs = existing->maxArgs = -1;
         }
 
