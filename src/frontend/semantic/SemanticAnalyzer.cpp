@@ -782,9 +782,21 @@ class SemanticVisitor : public ASTVisitor
         std::string previousFilename = currentFilename;
         std::string previousNamespace = currentNamespace;
         std::map<std::string, std::string> previousUseAliases = useAliases;
+        SymbolTable *previousScope = currentScope;
+        int previousFunctionDepth = functionDepth;
+        bool previousNextIsMethod = nextFunctionIsMethod;
         currentFilename = result.canonicalPath;
+        // At run time the top level of a loaded module defines globals, wherever the load or
+        // import statement is, so analyse it in the global scope and not in the scope (maybe a
+        // function's) it appears in.
+        currentScope = rootScope;
+        functionDepth = 0;
+        nextFunctionIsMethod = false;
         result.ast->accept(this);
         delete result.ast;
+        currentScope = previousScope;
+        functionDepth = previousFunctionDepth;
+        nextFunctionIsMethod = previousNextIsMethod;
         currentFilename = previousFilename;
         currentNamespace = previousNamespace;
         useAliases = previousUseAliases;

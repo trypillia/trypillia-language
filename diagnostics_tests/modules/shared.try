@@ -1,0 +1,2 @@
+fn sharedValue() { return 1; }
+let sharedLet = 2;

@@ -1,0 +1,9 @@
+// A module loaded from inside a function still defines globals when it runs, so what it
+// declares is visible to every other function, not just to the one that loads it.
+fn first() {
+    import "modules/shared.try";
+    return sharedValue();
+}
+fn second() { return sharedValue() + sharedLet; }
+fn missing() { return notThere(); } // expect: error
+print(first, second, missing);
