@@ -28,7 +28,10 @@ struct Parameter
 class ASTNode
 {
   public:
+    // Where the node starts (1-based, 0 = unknown). The parser sets it on statements and
+    // declarations; it is what diagnostics about a whole statement point at.
     int line = 0;
+    int column = 0;
     virtual ~ASTNode() = default;
     virtual void accept(ASTVisitor *visitor) = 0;
 };

@@ -89,6 +89,7 @@ class Parser
 
     // Statement parsing methods
     StmtNode *statement();
+    StmtNode *statementImpl();
     StmtNode *expressionStatement();
     StmtNode *loadStatement();
     StmtNode *importStatement();
@@ -108,6 +109,7 @@ class Parser
 
     // Declaration parsing methods
     ASTNode *declaration();
+    ASTNode *declarationImpl();
     StmtNode *varDeclaration();
     FieldDeclNode *parseFieldDecl(AccessModifier accessModifier = AccessModifier::PUBLIC);
     FunctionNode *parseFunction(AccessModifier accessModifier = AccessModifier::PUBLIC, bool isAbstract = false,

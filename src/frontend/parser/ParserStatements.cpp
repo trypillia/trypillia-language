@@ -413,6 +413,18 @@ StmtNode *Parser::finishForLoop(Token keywordFor, Token leftParen, StmtNode *ini
 
 StmtNode *Parser::statement()
 {
+    Token start = currentToken;
+    StmtNode *node = statementImpl();
+    if (node && node->line == 0)
+    {
+        node->line = start.line;
+        node->column = start.column;
+    }
+    return node;
+}
+
+StmtNode *Parser::statementImpl()
+{
     if (match(TokenType::IF))
     {
         return ifStatement();
@@ -926,6 +938,18 @@ TraitNode *Parser::parseTrait()
 }
 
 ASTNode *Parser::declaration()
+{
+    Token start = currentToken;
+    ASTNode *node = declarationImpl();
+    if (node && node->line == 0)
+    {
+        node->line = start.line;
+        node->column = start.column;
+    }
+    return node;
+}
+
+ASTNode *Parser::declarationImpl()
 {
     if (currentToken.type == TokenType::NAMESPACE)
     {
