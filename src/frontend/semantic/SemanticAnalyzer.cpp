@@ -48,6 +48,8 @@ class SemanticVisitor : public ASTVisitor
     SymbolTable *rootScope;
     int functionDepth = 0;
     bool nextFunctionIsMethod = false;
+    // Functions declared directly in each open scope, to spot a name declared twice in one place.
+    std::map<const SymbolTable *, std::set<std::string>> declaredFunctions;
     std::vector<DeferredUse> deferredUses;
     std::string currentNamespace = "";
     std::map<std::string, std::string> useAliases;
@@ -192,6 +194,7 @@ class SemanticVisitor : public ASTVisitor
                  symbol->line, symbol->column);
         }
 
+        declaredFunctions.erase(currentScope);
         SymbolTable *old = currentScope;
         currentScope = currentScope->getParent();
         delete old;
@@ -612,6 +615,11 @@ class SemanticVisitor : public ASTVisitor
         // declared inside another one is callable from anywhere once that one has run), so
         // only methods stay in the scope around them.
         SymbolTable *declarationScope = isMethod ? currentScope : rootScope;
+        if (!isMethod && !declaredFunctions[currentScope].insert(actualName).second)
+        {
+            warn("W0009", "Function '" + actualName + "' is already declared in this scope; this declaration replaces it",
+                 node->nameToken.line, node->nameToken.column);
+        }
         if (!declarationScope->define(functionSymbol))
         {
             // Declared more than once: which declaration a call reaches depends on when it

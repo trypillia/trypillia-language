@@ -15,7 +15,7 @@ print(all(1, 2, 3)); // expect: error
 
 // A function declared twice: which one a call reaches depends on when it runs, so no check.
 fn twice(a) { return a; }
-fn twice(a, b) { return a + b; }
+fn twice(a, b) { return a + b; } // expect: W0009
 print(twice(1, 2));
 
 // Only direct calls of a known function are checked: locals, methods and lambdas are not.

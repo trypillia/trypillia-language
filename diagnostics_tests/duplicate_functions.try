@@ -1,0 +1,19 @@
+fn f() { return 1; }
+fn f() { return 2; } // expect: W0009
+
+// The same name in different scopes is not a duplicate: each declaration replaces the global
+// when its function runs.
+fn g() {
+    fn helper() { return 1; }
+    return helper();
+}
+fn h() {
+    fn helper() { return 2; }
+    return helper();
+}
+fn k() {
+    fn inner() { return 1; }
+    fn inner() { return 2; } // expect: W0009
+    return inner();
+}
+print(f, g, h, k);
