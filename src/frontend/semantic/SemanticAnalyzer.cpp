@@ -713,7 +713,10 @@ class SemanticVisitor : public ASTVisitor
         currentScope->define(thisSymbol);
 
         for (auto &method : node->methods)
+        {
+            nextFunctionIsMethod = true;
             method->accept(this);
+        }
 
         popScope();
     }
@@ -738,7 +741,10 @@ class SemanticVisitor : public ASTVisitor
         currentScope->define(thisSymbol);
 
         for (auto &method : node->methods)
+        {
+            nextFunctionIsMethod = true;
             method->accept(this);
+        }
 
         popScope();
     }

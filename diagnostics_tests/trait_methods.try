@@ -1,0 +1,15 @@
+// Methods of a trait or interface are methods like any other: their parameters are not
+// reported, and a bare call inside one still means the global function, not a sibling method.
+fn helper(a, b) { return a + b; }
+
+trait Greeter {
+    fn greet(name, unusedParam) { return name; }
+    fn helper() { return 1; }
+    fn run() { return helper(1, 2); }
+}
+
+abstract class Shape {
+    abstract fn area(scale);
+    fn describe(unused) { return 1; }
+}
+print(Greeter, helper, Shape);
