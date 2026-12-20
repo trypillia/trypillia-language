@@ -1,5 +1,6 @@
 #include "SemanticAnalyzer.h"
 
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -44,6 +45,7 @@ class SemanticVisitor : public ASTVisitor
     SymbolTable *currentScope;
     SymbolTable *rootScope;
     int functionDepth = 0;
+    bool nextFunctionIsMethod = false;
     std::vector<DeferredUse> deferredUses;
     std::string currentNamespace = "";
     std::map<std::string, std::string> useAliases;
@@ -86,6 +88,51 @@ class SemanticVisitor : public ASTVisitor
         error(message, line, column, currentFilename);
     }
 
+    void warn(const std::string &code, const std::string &message, int line, int column)
+    {
+        Diagnostic diagnostic;
+        diagnostic.severity = Severity::Warning;
+        diagnostic.code = code;
+        diagnostic.message = message;
+        diagnostic.file = currentFilename;
+        diagnostic.line = line;
+        diagnostic.column = column;
+        ErrorHandling::report(diagnostic);
+    }
+
+    void pushScope()
+    {
+        currentScope = new SymbolTable(currentScope);
+    }
+
+    // Leaves the current scope, warning about the variables and parameters in it that were
+    // declared but never referenced. A name starting with '_' opts out.
+    void popScope()
+    {
+        std::vector<const Symbol *> unused;
+        for (const auto &entry : currentScope->getSymbols())
+        {
+            const Symbol &symbol = entry.second;
+            if (symbol.checkUnused && !symbol.used)
+                unused.push_back(&symbol);
+        }
+        std::sort(unused.begin(), unused.end(), [](const Symbol *a, const Symbol *b) {
+            return a->line != b->line ? a->line < b->line : a->column < b->column;
+        });
+        for (const Symbol *symbol : unused)
+        {
+            bool isParameter = symbol->type == "parameter";
+            warn(isParameter ? "W0002" : "W0001",
+                 std::string(isParameter ? "Unused parameter '" : "Unused variable '") + symbol->name +
+                     "' (prefix it with '_' to silence this warning)",
+                 symbol->line, symbol->column);
+        }
+
+        SymbolTable *old = currentScope;
+        currentScope = currentScope->getParent();
+        delete old;
+    }
+
     void reportUse(const Symbol *symbol, const std::string &lexeme, UseKind kind, const std::string &file, int line,
                    int column)
     {
@@ -108,6 +155,8 @@ class SemanticVisitor : public ASTVisitor
         const std::string &lexeme = token.lexeme;
         std::string name = resolveName(lexeme);
         Symbol *symbol = currentScope->resolve(name);
+        if (symbol)
+            symbol->used = true;
         if (!symbol && functionDepth > 0)
         {
             bool namespaced =
@@ -295,6 +344,7 @@ class SemanticVisitor : public ASTVisitor
         symbol.isConst = node->isConst;
         symbol.line = node->name.line;
         symbol.column = node->name.column;
+        symbol.checkUnused = currentScope->getParent() != nullptr && node->name.lexeme[0] != '_';
 
         if (!currentScope->define(symbol))
         {
@@ -304,15 +354,12 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(BlockStmt *node) override
     {
-        SymbolTable *enclosingScope = currentScope;
-        currentScope = new SymbolTable(enclosingScope);
+        pushScope();
         for (auto &stmt : node->statements)
         {
             stmt->accept(this);
         }
-        SymbolTable *previous = currentScope;
-        currentScope = currentScope->getParent();
-        delete previous;
+        popScope();
     }
 
     void visit(IfStmt *node) override
@@ -352,7 +399,7 @@ class SemanticVisitor : public ASTVisitor
     {
         // The loop header (e.g. `let i`) lives in its own scope, matching
         // BytecodeCompiler::visit(ForStmt) which calls beginScope()/endScope().
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         if (node->initializer)
             node->initializer->accept(this);
         if (node->condition)
@@ -360,24 +407,23 @@ class SemanticVisitor : public ASTVisitor
         if (node->increment)
             node->increment->accept(this);
         node->body->accept(this);
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        popScope();
     }
 
     void visit(ForeachStmt *node) override
     {
         node->iterable->accept(this);
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         Symbol symbol;
         symbol.name = node->name.lexeme;
         symbol.type = "variable";
         symbol.isConst = false;
+        symbol.line = node->name.line;
+        symbol.column = node->name.column;
+        symbol.checkUnused = node->name.lexeme[0] != '_';
         currentScope->define(symbol);
         node->body->accept(this);
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        popScope();
     }
 
     void visit(SwitchStmt *node) override
@@ -394,18 +440,22 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(UsingStmt *node) override
     {
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         node->declaration->accept(this);
+        if (auto *resource = dynamic_cast<VarStmt *>(node->declaration))
+        {
+            // Disposed by the `using` statement itself, so it counts as used.
+            if (Symbol *symbol = currentScope->resolve(resource->name.lexeme))
+                symbol->used = true;
+        }
         node->body->accept(this);
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        popScope();
     }
 
     void visit(LambdaExpr *node) override
     {
         ++functionDepth;
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         for (const auto &param : node->params)
         {
             if (param.defaultValue)
@@ -416,18 +466,23 @@ class SemanticVisitor : public ASTVisitor
             symbol.name = param.name;
             symbol.type = "parameter";
             symbol.isConst = false;
+            symbol.line = param.line;
+            symbol.column = param.column;
             currentScope->define(symbol);
         }
         for (auto &stmt : node->body)
             stmt->accept(this);
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        popScope();
         --functionDepth;
     }
 
     void visit(FunctionNode *node) override
     {
+        // A method may override or implement something, so its signature is not ours to change.
+        bool isMethod = nextFunctionIsMethod;
+        nextFunctionIsMethod = false;
+        bool checkParams = !isMethod && !node->isAbstract && !node->body.empty();
+
         std::string actualName = node->name;
         if (!currentNamespace.empty() && node->name != "init" && currentScope->getParent() == nullptr)
         {
@@ -441,7 +496,7 @@ class SemanticVisitor : public ASTVisitor
         currentScope->define(functionSymbol);
 
         ++functionDepth;
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         for (const auto &param : node->params)
         {
             if (param.defaultValue)
@@ -451,13 +506,14 @@ class SemanticVisitor : public ASTVisitor
             Symbol paramSymbol;
             paramSymbol.name = param.name;
             paramSymbol.type = "parameter";
+            paramSymbol.line = param.line;
+            paramSymbol.column = param.column;
+            paramSymbol.checkUnused = checkParams && param.name[0] != '_';
             currentScope->define(paramSymbol);
         }
         for (auto &stmt : node->body)
             stmt->accept(this);
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        popScope();
         --functionDepth;
     }
 
@@ -486,7 +542,7 @@ class SemanticVisitor : public ASTVisitor
         classSymbol.isConst = true;
         currentScope->define(classSymbol);
 
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         Symbol thisSymbol;
         thisSymbol.name = "this";
         thisSymbol.type = "instance";
@@ -496,10 +552,11 @@ class SemanticVisitor : public ASTVisitor
         for (auto &field : node->fields)
             field->accept(this);
         for (auto &method : node->methods)
+        {
+            nextFunctionIsMethod = true;
             method->accept(this);
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        }
+        popScope();
     }
 
     void visit(InterfaceNode *node) override
@@ -514,7 +571,7 @@ class SemanticVisitor : public ASTVisitor
         ifaceSymbol.isConst = true;
         currentScope->define(ifaceSymbol);
 
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         Symbol thisSymbol;
         thisSymbol.name = "this";
         thisSymbol.type = "instance";
@@ -524,9 +581,7 @@ class SemanticVisitor : public ASTVisitor
         for (auto &method : node->methods)
             method->accept(this);
 
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        popScope();
     }
 
     void visit(TraitNode *node) override
@@ -541,7 +596,7 @@ class SemanticVisitor : public ASTVisitor
         traitSymbol.isConst = true;
         currentScope->define(traitSymbol);
 
-        currentScope = new SymbolTable(currentScope);
+        pushScope();
         Symbol thisSymbol;
         thisSymbol.name = "this";
         thisSymbol.type = "instance";
@@ -551,9 +606,7 @@ class SemanticVisitor : public ASTVisitor
         for (auto &method : node->methods)
             method->accept(this);
 
-        SymbolTable *old = currentScope;
-        currentScope = currentScope->getParent();
-        delete old;
+        popScope();
     }
 
     void visit(StaticGetExpr *node) override

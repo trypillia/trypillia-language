@@ -1,0 +1,50 @@
+// Unused locals and parameters of plain functions are reported; a leading '_' opts out.
+fn f(used, _ignored, unused) { // expect: W0002
+    let a = 1; // expect: W0001
+    let b = 2;
+    let _c = 3;
+    return used + b;
+}
+print(f(1, 2, 3));
+
+{
+    let scoped = 1; // expect: W0001
+}
+
+// Every kind of reference counts as a use.
+fn uses() {
+    let name = "t";
+    let copy = name; // expect: W0001
+    let viaInterpolation = 5;
+    print("value: {viaInterpolation}");
+    let captured = 1;
+    let closure = fn() { return captured; };
+    print(closure);
+    let assigned = 0;
+    assigned = 1;
+    let bumped = 0;
+    bumped++;
+    let viaStatic = 2;
+    return Shape::make(viaStatic);
+}
+
+fn withDefault(a, b = a) { return b; }
+
+// Loop variables.
+for (let i = 0; i < 2; i = i + 1) { print("x"); }
+for (let v in [1, 2]) { print("loop"); } // expect: W0001
+for (let _v in [1, 2]) { print("loop"); }
+
+// Not reported: parameters of methods and lambdas, empty bodies, top-level names, `using`.
+class Shape {
+    static fn make(size) { return Shape(); }
+    fn area(scale, other) { return 1; }
+    fn run() {
+        let tmp = 1; // expect: W0001
+    }
+}
+let callback = fn(event) { return 1; };
+fn stub(a, b) {}
+let topLevelUnused = 1;
+using (let handle = Shape()) { print("in"); }
+print(callback, stub, uses, withDefault);
