@@ -100,6 +100,45 @@ class SemanticVisitor : public ASTVisitor
         ErrorHandling::report(diagnostic);
     }
 
+    // True if control can never continue past `stmt`.
+    static bool alwaysExits(const StmtNode *stmt)
+    {
+        if (!stmt)
+            return false;
+        if (dynamic_cast<const ReturnStmt *>(stmt) || dynamic_cast<const BreakStmt *>(stmt) ||
+            dynamic_cast<const ContinueStmt *>(stmt))
+            return true;
+        if (auto *block = dynamic_cast<const BlockStmt *>(stmt))
+        {
+            for (const StmtNode *inner : block->statements)
+                if (alwaysExits(inner))
+                    return true;
+            return false;
+        }
+        if (auto *ifStmt = dynamic_cast<const IfStmt *>(stmt))
+            return ifStmt->elseBranch && alwaysExits(ifStmt->thenBranch) && alwaysExits(ifStmt->elseBranch);
+        return false;
+    }
+
+    // Warns about the first statement of a list that follows one that always exits.
+    template <typename T> void checkReachable(const std::vector<T *> &statements)
+    {
+        bool exited = false;
+        for (const T *node : statements)
+        {
+            if (!node)
+                continue;
+            if (exited)
+            {
+                if (node->line > 0)
+                    warn("W0003", "Unreachable code", node->line, node->column);
+                return;
+            }
+            if (alwaysExits(dynamic_cast<const StmtNode *>(node)))
+                exited = true;
+        }
+    }
+
     void pushScope()
     {
         currentScope = new SymbolTable(currentScope);
@@ -195,6 +234,7 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(ProgramNode *node) override
     {
+        checkReachable(node->declarations);
         for (auto &decl : node->declarations)
         {
             decl->accept(this);
@@ -354,6 +394,7 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(BlockStmt *node) override
     {
+        checkReachable(node->statements);
         pushScope();
         for (auto &stmt : node->statements)
         {
@@ -433,6 +474,7 @@ class SemanticVisitor : public ASTVisitor
         {
             if (caseClause.value)
                 caseClause.value->accept(this);
+            checkReachable(caseClause.body);
             for (auto &stmt : caseClause.body)
                 stmt->accept(this);
         }
@@ -470,6 +512,7 @@ class SemanticVisitor : public ASTVisitor
             symbol.column = param.column;
             currentScope->define(symbol);
         }
+        checkReachable(node->body);
         for (auto &stmt : node->body)
             stmt->accept(this);
         popScope();
@@ -511,6 +554,7 @@ class SemanticVisitor : public ASTVisitor
             paramSymbol.checkUnused = checkParams && param.name[0] != '_';
             currentScope->define(paramSymbol);
         }
+        checkReachable(node->body);
         for (auto &stmt : node->body)
             stmt->accept(this);
         popScope();

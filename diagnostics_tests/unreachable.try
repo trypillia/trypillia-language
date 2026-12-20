@@ -1,0 +1,49 @@
+fn afterReturn() {
+    return 1;
+    print("never"); // expect: W0003
+}
+
+fn bothBranchesReturn(x) {
+    if (x) { return 1; } else { return 2; }
+    print("never"); // expect: W0003
+}
+
+fn oneBranchReturns(x) {
+    if (x) { return 1; }
+    print("reachable");
+    return 2;
+}
+
+fn loops() {
+    for (let i = 0; i < 3; i = i + 1) {
+        if (i == 1) { continue; }
+        print(i);
+    }
+    for (let j = 0; j < 3; j = j + 1) {
+        break;
+        print(j); // expect: W0003
+    }
+    {
+        return 1;
+        print("never"); // expect: W0003
+    }
+}
+
+let a = 1;
+switch (a) {
+    case 1:
+        print(1);
+        break;
+        print(2); // expect: W0003
+    case 2:
+        print(3);
+        break;
+    default:
+        print(4);
+}
+
+let callback = fn() {
+    return 1;
+    print("never"); // expect: W0003
+};
+print(afterReturn, bothBranchesReturn, oneBranchReturns, loops, callback);
