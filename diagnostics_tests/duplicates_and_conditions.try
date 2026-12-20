@@ -1,0 +1,36 @@
+fn twice(a, b, a) { return a + b; } // expect: W0004
+let anon = fn(x, x) { return x; }; // expect: W0004
+
+class Shape {
+    let size;
+    let size; // expect: W0006
+    static let count;
+    let count;
+    fn area() { return 1; }
+    fn area() { return 2; } // expect: W0005
+    static fn make() { return Shape(); }
+    fn make() { return 1; }
+}
+
+let kind = 1;
+switch (kind) {
+    case 1:
+        print("a");
+        break;
+    case 2:
+        print("b");
+        break;
+    case 1: // expect: W0007
+        print("c");
+        break;
+    default:
+        print("d");
+}
+
+let flag = 0;
+if (flag = 1) { print("assigned"); } // expect: W0008
+while (flag = 0) { print("never"); } // expect: W0008
+if ((flag = 2)) { print("deliberate"); }
+if (flag == 1) { print("comparison"); }
+let result = flag = 3;
+print(twice, anon, Shape, result);

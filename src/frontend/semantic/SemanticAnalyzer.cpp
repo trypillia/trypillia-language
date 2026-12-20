@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -137,6 +138,29 @@ class SemanticVisitor : public ASTVisitor
             if (alwaysExits(dynamic_cast<const StmtNode *>(node)))
                 exited = true;
         }
+    }
+
+    void checkDuplicateParameters(const std::vector<Parameter> &params)
+    {
+        std::set<std::string> seen;
+        for (const auto &param : params)
+        {
+            if (!seen.insert(param.name).second)
+                warn("W0004", "Duplicate parameter '" + param.name + "'", param.line, param.column);
+        }
+    }
+
+    // `if (a = 1)` is nearly always a typo for `==`. The parser keeps no node for parentheses, so
+    // the assignment counts as written directly in the condition only if its target sits right
+    // behind the condition's own '('; `if ((a = f()))` is the usual way to say "on purpose".
+    void checkAssignmentInCondition(const ExprNode *condition, const Token &leftParen)
+    {
+        auto *assignment = dynamic_cast<const AssignExpr *>(condition);
+        if (!assignment || assignment->name.line != leftParen.line ||
+            assignment->name.column != leftParen.column + 1)
+            return;
+        warn("W0008", "Assignment used as a condition; did you mean '=='?", assignment->assign.line,
+             assignment->assign.column);
     }
 
     void pushScope()
@@ -405,6 +429,7 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(IfStmt *node) override
     {
+        checkAssignmentInCondition(node->condition, node->leftParen);
         node->condition->accept(this);
         node->thenBranch->accept(this);
         if (node->elseBranch)
@@ -413,12 +438,14 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(WhileStmt *node) override
     {
+        checkAssignmentInCondition(node->condition, node->leftParen);
         node->condition->accept(this);
         node->body->accept(this);
     }
 
     void visit(DoWhileStmt *node) override
     {
+        checkAssignmentInCondition(node->condition, node->leftParen);
         node->body->accept(this);
         node->condition->accept(this);
     }
@@ -470,8 +497,18 @@ class SemanticVisitor : public ASTVisitor
     void visit(SwitchStmt *node) override
     {
         node->expression->accept(this);
+        std::set<std::string> seenValues;
         for (auto &caseClause : node->cases)
         {
+            const Token &keyword = caseClause.keywordCaseOrDefault;
+            if (auto *literal = dynamic_cast<const LiteralExpr *>(caseClause.value))
+            {
+                // Only literals are compared: the first matching case wins, so a repeated one
+                // can never run.
+                std::string key = std::to_string(static_cast<int>(literal->value.type)) + ":" + literal->value.lexeme;
+                if (!seenValues.insert(key).second)
+                    warn("W0007", "Duplicate case value " + literal->value.lexeme, keyword.line, keyword.column);
+            }
             if (caseClause.value)
                 caseClause.value->accept(this);
             checkReachable(caseClause.body);
@@ -496,6 +533,7 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(LambdaExpr *node) override
     {
+        checkDuplicateParameters(node->params);
         ++functionDepth;
         pushScope();
         for (const auto &param : node->params)
@@ -525,6 +563,7 @@ class SemanticVisitor : public ASTVisitor
         bool isMethod = nextFunctionIsMethod;
         nextFunctionIsMethod = false;
         bool checkParams = !isMethod && !node->isAbstract && !node->body.empty();
+        checkDuplicateParameters(node->params);
 
         std::string actualName = node->name;
         if (!currentNamespace.empty() && node->name != "init" && currentScope->getParent() == nullptr)
@@ -593,10 +632,22 @@ class SemanticVisitor : public ASTVisitor
         thisSymbol.isConst = true;
         currentScope->define(thisSymbol);
 
+        std::set<std::string> seenFields;
         for (auto &field : node->fields)
+        {
+            std::string key = (field->isStatic ? "static " : "") + field->name;
+            if (!seenFields.insert(key).second)
+                warn("W0006", "Duplicate field '" + field->name + "' in class '" + node->name + "'",
+                     field->nameToken.line, field->nameToken.column);
             field->accept(this);
+        }
+        std::set<std::string> seenMethods;
         for (auto &method : node->methods)
         {
+            std::string key = (method->isStatic ? "static " : "") + method->name;
+            if (!seenMethods.insert(key).second)
+                warn("W0005", "Duplicate method '" + method->name + "' in class '" + node->name + "'",
+                     method->nameToken.line, method->nameToken.column);
             nextFunctionIsMethod = true;
             method->accept(this);
         }
