@@ -6,7 +6,7 @@ namespace cli
 {
 static bool isCommandKeyword(const std::string &arg)
 {
-    return arg == "build" || arg == "fmt" || arg == "run";
+    return arg == "build" || arg == "fmt" || arg == "run" || arg == "check";
 }
 
 static CommandKind kindFromKeyword(const std::string &kw)
@@ -15,6 +15,8 @@ static CommandKind kindFromKeyword(const std::string &kw)
         return CommandKind::Build;
     if (kw == "fmt")
         return CommandKind::Fmt;
+    if (kw == "check")
+        return CommandKind::Check;
     return CommandKind::Run;
 }
 

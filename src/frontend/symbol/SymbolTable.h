@@ -9,7 +9,14 @@ class Symbol
   public:
     std::string name;
     std::string type;
-    bool isConst;
+    bool isConst = false;
+
+    // Where the symbol was declared (1-based, 0 = unknown) and whether it has been
+    // referenced, so that unused declarations can be reported.
+    int line = 0;
+    int column = 0;
+    bool used = false;
+    bool checkUnused = false;
 };
 
 class SymbolTable
@@ -26,6 +33,8 @@ class SymbolTable
     Symbol *resolve(const std::string &name);
 
     SymbolTable *getParent() const;
+
+    const std::unordered_map<std::string, Symbol> &getSymbols() const;
 };
 
 #endif // SYMBOL_TABLE_H

@@ -21,6 +21,8 @@ struct Parameter
 {
     std::string name;
     class ExprNode *defaultValue;
+    int line = 0;
+    int column = 0;
 };
 
 class ASTNode

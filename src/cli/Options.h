@@ -12,7 +12,8 @@ enum class CommandKind
 {
     Run,
     Build,
-    Fmt
+    Fmt,
+    Check
 };
 
 struct ParsedArgs

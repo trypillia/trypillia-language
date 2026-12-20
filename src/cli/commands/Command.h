@@ -14,4 +14,8 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
 
 // Formats .try source files in place.
 int fmtCommand(const ParsedArgs &args, const std::string &programName, const std::string &exePath);
+
+// Analyses a .try source file without running it and prints errors and warnings.
+// Returns 1 if any error was found, 0 otherwise.
+int checkCommand(const ParsedArgs &args, const std::string &programName, const std::string &exePath);
 } // namespace cli

@@ -24,6 +24,8 @@ DESCRIPTION:
 COMMANDS:
     build <FILE> [OUTPUT]    Compile FILE into a standalone executable.
                              Default OUTPUT is `app`.
+    check <FILE>             Analyse FILE without running it and report errors
+                             and warnings with their line and column.
     fmt <FILE|DIR>...        Format Trypillia source files in place.
                              Directories are scanned recursively for .try files.
     run <FILE> [ARGS...]     Execute a .try source file. (default)
@@ -125,6 +127,25 @@ EXAMPLES:
         {tryp} fmt src/ lib/
 )";
 
+static const char *CHECK_HELP =
+    R"(trypillia-check - Analyse a Trypillia source file without running it
+
+USAGE:
+    {tryp} check <FILE>
+
+ARGUMENTS:
+    <FILE>                   A .try source file to analyse.
+
+DESCRIPTION:
+    Parses FILE and runs the semantic analysis on it (including the files it
+    imports), then prints every problem as `file:line:col: severity[code]: message`.
+    Warnings do not change the exit status; errors make it 1.
+
+EXAMPLES:
+    Check a source file:
+        {tryp} check fib.try
+)";
+
 static const char *RUN_HELP =
     R"(trypillia-run - Execute a Trypillia source file
 
@@ -195,6 +216,8 @@ bool printCommandHelp(const std::string &programName, const std::string &command
         text = FMT_HELP;
     else if (command == "run")
         text = RUN_HELP;
+    else if (command == "check")
+        text = CHECK_HELP;
     else
         return false;
     out << substitute(text, programName);

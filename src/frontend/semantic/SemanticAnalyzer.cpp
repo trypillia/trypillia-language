@@ -36,6 +36,9 @@ class SemanticVisitor : public ASTVisitor
         std::string fallback; // global-namespace spelling, tried if `name` is not found
         std::string lexeme;   // name as written, for diagnostics
         UseKind kind;
+        std::string file;
+        int line;
+        int column;
     };
 
     SymbolTable *currentScope;
@@ -67,34 +70,53 @@ class SemanticVisitor : public ASTVisitor
         return name;
     }
 
-    void reportUse(const Symbol *symbol, const std::string &lexeme, UseKind kind)
+    void error(const std::string &message, int line, int column, const std::string &file)
+    {
+        Diagnostic diagnostic;
+        diagnostic.severity = Severity::Error;
+        diagnostic.message = message;
+        diagnostic.file = file;
+        diagnostic.line = line;
+        diagnostic.column = column;
+        ErrorHandling::report(diagnostic);
+    }
+
+    void error(const std::string &message, int line, int column)
+    {
+        error(message, line, column, currentFilename);
+    }
+
+    void reportUse(const Symbol *symbol, const std::string &lexeme, UseKind kind, const std::string &file, int line,
+                   int column)
     {
         if (!symbol)
         {
-            ErrorHandling::reportError("Undefined variable '" + lexeme + "'");
+            error("Undefined variable '" + lexeme + "'", line, column, file);
         }
         else if (symbol->isConst && kind == UseKind::Assign)
         {
-            ErrorHandling::reportError("Cannot assign to const variable '" + lexeme + "'");
+            error("Cannot assign to const variable '" + lexeme + "'", line, column, file);
         }
         else if (symbol->isConst && kind == UseKind::Modify)
         {
-            ErrorHandling::reportError("Cannot modify const variable '" + lexeme + "'");
+            error("Cannot modify const variable '" + lexeme + "'", line, column, file);
         }
     }
 
-    void checkUse(const std::string &lexeme, UseKind kind)
+    void checkUse(const Token &token, UseKind kind)
     {
+        const std::string &lexeme = token.lexeme;
         std::string name = resolveName(lexeme);
         Symbol *symbol = currentScope->resolve(name);
         if (!symbol && functionDepth > 0)
         {
             bool namespaced =
                 !useAliases.count(lexeme) && !currentNamespace.empty() && lexeme.find('.') == std::string::npos;
-            deferredUses.push_back({name, namespaced ? lexeme : name, lexeme, kind});
+            deferredUses.push_back(
+                {name, namespaced ? lexeme : name, lexeme, kind, currentFilename, token.line, token.column});
             return;
         }
-        reportUse(symbol, lexeme, kind);
+        reportUse(symbol, lexeme, kind, currentFilename, token.line, token.column);
     }
 
   public:
@@ -112,7 +134,7 @@ class SemanticVisitor : public ASTVisitor
             Symbol *symbol = rootScope->resolve(use.name);
             if (!symbol && use.fallback != use.name)
                 symbol = rootScope->resolve(use.fallback);
-            reportUse(symbol, use.lexeme, use.kind);
+            reportUse(symbol, use.lexeme, use.kind, use.file, use.line, use.column);
         }
         deferredUses.clear();
     }
@@ -142,19 +164,19 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(VariableExpr *node) override
     {
-        checkUse(node->name.lexeme, UseKind::Read);
+        checkUse(node->name, UseKind::Read);
     }
 
     void visit(AssignExpr *node) override
     {
         node->value->accept(this);
-        checkUse(node->name.lexeme, UseKind::Assign);
+        checkUse(node->name, UseKind::Assign);
     }
 
     void visit(CompoundAssignExpr *node) override
     {
         node->value->accept(this);
-        checkUse(node->name.lexeme, UseKind::Assign);
+        checkUse(node->name, UseKind::Assign);
     }
 
     void visit(ParenExprNode *node) override
@@ -169,10 +191,10 @@ class SemanticVisitor : public ASTVisitor
             VariableExpr *var = dynamic_cast<VariableExpr *>(node->right);
             if (!var)
             {
-                ErrorHandling::reportError("Invalid prefix expression target");
+                error("Invalid prefix expression target", node->op.line, node->op.column);
                 return;
             }
-            checkUse(var->name.lexeme, UseKind::Modify);
+            checkUse(var->name, UseKind::Modify);
             return;
         }
         node->right->accept(this);
@@ -180,7 +202,7 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(PostfixExpr *node) override
     {
-        checkUse(node->name.lexeme, UseKind::Modify);
+        checkUse(node->name, UseKind::Modify);
     }
 
     void visit(TernaryExpr *node) override
@@ -216,7 +238,7 @@ class SemanticVisitor : public ASTVisitor
         Symbol *symbol = currentScope->resolve("this");
         if (!symbol)
         {
-            ErrorHandling::reportError("'this' can only be used inside a method");
+            error("'this' can only be used inside a method", node->keyword.line, node->keyword.column);
         }
     }
 
@@ -225,7 +247,7 @@ class SemanticVisitor : public ASTVisitor
         Symbol *symbol = currentScope->resolve("this");
         if (!symbol)
         {
-            ErrorHandling::reportError("'super' can only be used inside a method");
+            error("'super' can only be used inside a method", node->keyword.line, node->keyword.column);
         }
     }
 
@@ -271,11 +293,12 @@ class SemanticVisitor : public ASTVisitor
         symbol.name = actualName;
         symbol.type = "variable";
         symbol.isConst = node->isConst;
+        symbol.line = node->name.line;
+        symbol.column = node->name.column;
 
         if (!currentScope->define(symbol))
         {
-            std::string error = "Variable '" + actualName + "' already defined in this scope";
-            ErrorHandling::reportError(error);
+            error("Variable '" + actualName + "' already defined in this scope", node->name.line, node->name.column);
         }
     }
 
@@ -543,15 +566,16 @@ class SemanticVisitor : public ASTVisitor
     {
     }
 
-    void loadModuleFile(const std::string &filename)
+    void loadModuleFile(const Token &token)
     {
+        const std::string &filename = token.lexeme;
         std::unordered_set<std::string> localModules;
         auto &modules = loadedModules ? *loadedModules : localModules;
         ModuleLoadResult result = ModuleLoader().load(filename, currentFilename, modules);
         if (!result.ok)
         {
-            ErrorHandling::reportError(result.error.empty() ? ("Could not load module '" + filename + "'")
-                                                            : result.error);
+            error(result.error.empty() ? ("Could not load module '" + filename + "'") : result.error, token.line,
+                  token.column);
             return;
         }
         if (result.alreadyLoaded || !result.ast)
@@ -572,12 +596,12 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(LoadStmt *node) override
     {
-        loadModuleFile(node->filename.lexeme);
+        loadModuleFile(node->filename);
     }
 
     void visit(ImportStmt *node) override
     {
-        loadModuleFile(node->filename.lexeme);
+        loadModuleFile(node->filename);
     }
 
     void visit(DictExpr *node) override

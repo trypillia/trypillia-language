@@ -260,12 +260,19 @@ trypillia_link_whole_aot(trypillia)
 add_executable(trypillia-test src/test_runner_main.cpp)
 trypillia_link_whole_aot(trypillia-test)
 
+# Checks the diagnostics the semantic analysis reports against `// expect:` annotations in
+# diagnostics_tests/*.try.
+add_executable(trypillia-diagnostics-test tests/diagnostics_test.cpp)
+trypillia_link_whole_aot(trypillia-diagnostics-test)
+
 # AOT differential tests: every program in aot_tests is run through the
 # interpreter and through `build --aot`; stdout and exit code must match.
 # AOT output is x86-64 ELF, so these only run on x86-64 Linux.
 enable_testing()
 if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64|arm64|ARM64|arm|armv7l|armv7")
     add_test(NAME trypillia_unit COMMAND trypillia-test tests
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME trypillia_diagnostics COMMAND trypillia-diagnostics-test diagnostics_tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     # The CLI only prints analyzer errors and keeps going, so check the output explicitly:
     # mutual recursion between top-level functions must analyse cleanly.

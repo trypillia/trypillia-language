@@ -94,6 +94,8 @@ int run(int argc, char **argv)
         return buildCommand(*args, argv[0], exePath);
     case CommandKind::Fmt:
         return fmtCommand(*args, argv[0], exePath);
+    case CommandKind::Check:
+        return checkCommand(*args, argv[0], exePath);
     case CommandKind::Run:
     default:
         return runCommand(*args, argv[0], exePath);

@@ -572,7 +572,7 @@ FunctionNode *Parser::parseFunction(AccessModifier accessModifier, bool isAbstra
             {
                 defVal = expression();
             }
-            parameters.push_back({param.lexeme, defVal});
+            parameters.push_back({param.lexeme, defVal, param.line, param.column});
         } while (match(TokenType::COMMA));
     }
 
@@ -801,7 +801,7 @@ InterfaceNode *Parser::parseInterface()
                     {
                         defVal = expression();
                     }
-                    parameters.push_back({param.lexeme, defVal});
+                    parameters.push_back({param.lexeme, defVal, param.line, param.column});
                 } while (match(TokenType::COMMA));
             }
             Token rightParen = currentToken;
@@ -877,7 +877,7 @@ TraitNode *Parser::parseTrait()
                     {
                         defVal = expression();
                     }
-                    parameters.push_back({param.lexeme, defVal});
+                    parameters.push_back({param.lexeme, defVal, param.line, param.column});
                 } while (match(TokenType::COMMA));
             }
             Token rightParen = currentToken;

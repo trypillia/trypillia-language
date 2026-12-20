@@ -304,7 +304,7 @@ ExprNode *Parser::parseIdentifier(bool canAssign)
         Token arrow = currentToken;
         advance(); // consume =>
         std::vector<Parameter> parameters;
-        parameters.push_back({name.lexeme, nullptr});
+        parameters.push_back({name.lexeme, nullptr, name.line, name.column});
 
         std::vector<StmtNode *> body;
         bool isExpressionBody = false;
@@ -404,7 +404,7 @@ ExprNode *Parser::parseGrouping(bool canAssign)
                 {
                     defVal = expression();
                 }
-                parameters.push_back({param.lexeme, defVal});
+                parameters.push_back({param.lexeme, defVal, param.line, param.column});
             } while (match(TokenType::COMMA));
         }
         Token rightParen = currentToken;
@@ -499,7 +499,7 @@ ExprNode *Parser::parseFn(bool canAssign)
             {
                 defVal = expression();
             }
-            parameters.push_back({param.lexeme, defVal});
+            parameters.push_back({param.lexeme, defVal, param.line, param.column});
         } while (match(TokenType::COMMA));
     }
     Token rightParen = currentToken;

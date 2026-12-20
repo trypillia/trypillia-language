@@ -1,0 +1,6 @@
+const let k = 1;
+k = 2; // expect: error
+k += 1; // expect: error
+k++; // expect: error
+++k; // expect: error
+print(k);

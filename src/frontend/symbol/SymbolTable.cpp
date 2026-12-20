@@ -25,3 +25,8 @@ SymbolTable *SymbolTable::getParent() const
 {
     return parent;
 }
+
+const std::unordered_map<std::string, Symbol> &SymbolTable::getSymbols() const
+{
+    return symbols;
+}

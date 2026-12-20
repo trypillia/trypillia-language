@@ -1,0 +1,17 @@
+// Globals are looked up when a function runs, so a function body may refer to
+// something that is declared further down.
+fn isEven(n) { if (n == 0) return true; return isOdd(n - 1); }
+fn isOdd(n) { if (n == 0) return false; return isEven(n - 1); }
+fn readLater() { return later; }
+class A {
+    fn go() { return helper(); }
+}
+let viaLambda = fn() { return lambdaTarget(); };
+fn helper() { return 9; }
+fn lambdaTarget() { return 4; }
+let later = 5;
+print(isEven(4), readLater(), A().go(), viaLambda());
+
+// Straight-line code still has to declare a name before using it.
+print(early()); // expect: error
+fn early() { return 1; }

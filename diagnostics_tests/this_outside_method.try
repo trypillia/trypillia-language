@@ -1,0 +1,5 @@
+print(this); // expect: error
+class A {
+    fn m() { return this; }
+}
+print(A().m());

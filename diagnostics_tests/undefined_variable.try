@@ -1,0 +1,7 @@
+let ok = 1;
+print(ok);
+print(missing); // expect: error
+fn f() {
+    return alsoMissing; // expect: error
+}
+f();
