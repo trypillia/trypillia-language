@@ -17,6 +17,11 @@ class Symbol
     int column = 0;
     bool used = false;
     bool checkUnused = false;
+
+    // For a function whose declaration is known exactly: how many arguments a call may pass.
+    // -1 when unknown.
+    int minArgs = -1;
+    int maxArgs = -1;
 };
 
 class SymbolTable

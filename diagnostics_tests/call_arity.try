@@ -1,0 +1,31 @@
+fn pair(a, b) { return a + b; }
+fn greet(name, greeting = "hi") { return greeting + name; }
+fn all(a = 1, b = 2) { return a + b; }
+fn later() { return notYet(1); } // expect: error
+fn notYet(a, b) { return a + b; }
+
+print(pair(1, 2));
+print(pair(1)); // expect: error
+print(pair(1, 2, 3)); // expect: error
+print(greet("x"), greet("x", "y"));
+print(greet()); // expect: error
+print(greet("a", "b", "c")); // expect: error
+print(all(), all(1), all(1, 2));
+print(all(1, 2, 3)); // expect: error
+
+// A function declared twice: which one a call reaches depends on when it runs, so no check.
+fn twice(a) { return a; }
+fn twice(a, b) { return a + b; }
+print(twice(1, 2));
+
+// Only direct calls of a known function are checked: locals, methods and lambdas are not.
+fn shadowed() {
+    let pair = fn(a) { return a; };
+    return pair(1);
+}
+class K {
+    fn pair() { return 1; }
+    fn run() { return pair(); }
+}
+let f = fn(a) { return a; };
+print(f(1, 2), later, shadowed, K);

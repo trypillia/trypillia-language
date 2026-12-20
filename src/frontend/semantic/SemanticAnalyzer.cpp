@@ -41,6 +41,7 @@ class SemanticVisitor : public ASTVisitor
         std::string file;
         int line;
         int column;
+        int argc; // arguments of the call this name is the callee of, -1 if it is not one
     };
 
     SymbolTable *currentScope;
@@ -213,7 +214,23 @@ class SemanticVisitor : public ASTVisitor
         }
     }
 
-    void checkUse(const Token &token, UseKind kind)
+    // A call that passes a number of arguments the function cannot take fails when it runs.
+    void checkArity(const Symbol *symbol, const std::string &lexeme, int argc, const std::string &file, int line,
+                    int column)
+    {
+        if (!symbol || argc < 0 || symbol->type != "function" || symbol->minArgs < 0)
+            return;
+        if (argc >= symbol->minArgs && argc <= symbol->maxArgs)
+            return;
+        auto count = [](int n) { return std::to_string(n) + (n == 1 ? " argument" : " arguments"); };
+        std::string expected = symbol->minArgs == symbol->maxArgs
+                                   ? count(symbol->minArgs)
+                                   : std::to_string(symbol->minArgs) + "-" + count(symbol->maxArgs);
+        error("Function '" + lexeme + "' expects " + expected + " but got " + std::to_string(argc), line, column,
+              file);
+    }
+
+    void checkUse(const Token &token, UseKind kind, int argc = -1)
     {
         const std::string &lexeme = token.lexeme;
         std::string name = resolveName(lexeme);
@@ -225,10 +242,11 @@ class SemanticVisitor : public ASTVisitor
             bool namespaced =
                 !useAliases.count(lexeme) && !currentNamespace.empty() && lexeme.find('.') == std::string::npos;
             deferredUses.push_back(
-                {name, namespaced ? lexeme : name, lexeme, kind, currentFilename, token.line, token.column});
+                {name, namespaced ? lexeme : name, lexeme, kind, currentFilename, token.line, token.column, argc});
             return;
         }
         reportUse(symbol, lexeme, kind, currentFilename, token.line, token.column);
+        checkArity(symbol, lexeme, argc, currentFilename, token.line, token.column);
     }
 
   public:
@@ -247,6 +265,7 @@ class SemanticVisitor : public ASTVisitor
             if (!symbol && use.fallback != use.name)
                 symbol = rootScope->resolve(use.fallback);
             reportUse(symbol, use.lexeme, use.kind, use.file, use.line, use.column);
+            checkArity(symbol, use.lexeme, use.argc, use.file, use.line, use.column);
         }
         deferredUses.clear();
     }
@@ -377,7 +396,10 @@ class SemanticVisitor : public ASTVisitor
 
     void visit(CallExpr *node) override
     {
-        node->callee->accept(this);
+        if (auto *callee = dynamic_cast<VariableExpr *>(node->callee))
+            checkUse(callee->name, UseKind::Read, static_cast<int>(node->arguments.size()));
+        else
+            node->callee->accept(this);
         for (auto &arg : node->arguments)
         {
             arg->accept(this);
@@ -575,7 +597,24 @@ class SemanticVisitor : public ASTVisitor
         functionSymbol.name = actualName;
         functionSymbol.type = "function";
         functionSymbol.isConst = true;
-        currentScope->define(functionSymbol);
+        functionSymbol.line = node->nameToken.line;
+        functionSymbol.column = node->nameToken.column;
+        if (!isMethod)
+        {
+            int maxArgs = static_cast<int>(node->params.size());
+            int minArgs = maxArgs;
+            for (auto it = node->params.rbegin(); it != node->params.rend() && it->defaultValue; ++it)
+                minArgs--;
+            functionSymbol.minArgs = minArgs;
+            functionSymbol.maxArgs = maxArgs;
+        }
+        if (!currentScope->define(functionSymbol))
+        {
+            // Declared twice in one scope: which declaration a call reaches depends on when it
+            // runs, so stop checking calls to this name.
+            if (Symbol *existing = currentScope->resolve(actualName))
+                existing->minArgs = existing->maxArgs = -1;
+        }
 
         ++functionDepth;
         pushScope();
