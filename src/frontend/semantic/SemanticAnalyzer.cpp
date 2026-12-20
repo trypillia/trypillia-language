@@ -561,9 +561,12 @@ class SemanticVisitor : public ASTVisitor
     }
     void visit(StaticCallExpr *node) override
     {
+        for (auto &arg : node->arguments)
+            arg->accept(this);
     }
     void visit(StaticSetExpr *node) override
     {
+        node->value->accept(this);
     }
 
     void loadModuleFile(const Token &token)

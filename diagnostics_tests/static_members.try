@@ -1,0 +1,10 @@
+class Counter {
+    let n;
+    fn init(n) { this.n = n; }
+    static fn make(v) { return Counter(v); }
+}
+
+let start = 3;
+let c = Counter::make(start);
+let d = Counter::make(missingArgument); // expect: error
+print(c, d);
