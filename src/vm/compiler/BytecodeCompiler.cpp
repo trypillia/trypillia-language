@@ -769,6 +769,47 @@ class CompilerVisitor : public ASTVisitor
     void visit(UnaryExpr *node) override
     {
         currentLine = node->op.line;
+        if (node->op.type == TokenType::PLUS_PLUS || node->op.type == TokenType::MINUS_MINUS)
+        {
+            // ++x / --x: update the variable and leave the new value as the result. (The
+            // analyzer rejects any other operand; it is only evaluated, as before.)
+            if (auto *var = dynamic_cast<VariableExpr *>(node->right))
+            {
+                const std::string &name = var->name.lexeme;
+                int arg = resolveLocal(name);
+                int upArg = -1;
+                if (arg != -1)
+                {
+                    emitBytes(static_cast<uint8_t>(OpCode::OP_GET_LOCAL), static_cast<uint8_t>(arg));
+                }
+                else if ((upArg = resolveUpvalue(name)) != -1)
+                {
+                    emitBytes(static_cast<uint8_t>(OpCode::OP_GET_UPVALUE), static_cast<uint8_t>(upArg));
+                }
+                else
+                {
+                    emitOpConstant16(OpCode::OP_GET_GLOBAL, chunk->addConstant(resolveName(name)));
+                }
+
+                emitConstantIndex(chunk->addConstant(1.0));
+                emitByte(static_cast<uint8_t>(node->op.type == TokenType::PLUS_PLUS ? OpCode::OP_ADD
+                                                                                    : OpCode::OP_SUBTRACT));
+
+                if (arg != -1)
+                {
+                    emitBytes(static_cast<uint8_t>(OpCode::OP_SET_LOCAL), static_cast<uint8_t>(arg));
+                }
+                else if (upArg != -1)
+                {
+                    emitBytes(static_cast<uint8_t>(OpCode::OP_SET_UPVALUE), static_cast<uint8_t>(upArg));
+                }
+                else
+                {
+                    emitOpConstant16(OpCode::OP_SET_GLOBAL, chunk->addConstant(resolveName(name)));
+                }
+                return;
+            }
+        }
         node->right->accept(this);
         switch (node->op.type)
         {

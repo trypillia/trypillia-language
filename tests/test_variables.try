@@ -58,4 +58,25 @@ describe("variables", fn() {
         x = 5;
         assertEq(x, 5);
     });
+
+    it("prefix increment and decrement update the variable", fn() {
+        let a = 3;
+        ++a;
+        assertEq(a, 4);
+        --a;
+        --a;
+        assertEq(a, 2);
+        assertEq(++a, 3);
+        assertEq(a, 3);
+        assertEq(--a, 2);
+        assertEq(a, 2);
+    });
+
+    it("prefix increment works on a captured variable", fn() {
+        let n = 0;
+        let inc = fn() { return ++n; };
+        inc();
+        assertEq(inc(), 2);
+        assertEq(n, 2);
+    });
 });

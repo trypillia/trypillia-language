@@ -1,0 +1,32 @@
+let g = 1;
+++g;
+print(g);
+--g;
+--g;
+print(g);
+print(++g, g);
+print(--g, g);
+
+fn local() {
+    let l = 10;
+    ++l;
+    --l;
+    --l;
+    return l;
+}
+print(local());
+
+fn captured() {
+    let n = 0;
+    let inc = fn() { return ++n; };
+    inc();
+    inc();
+    return n;
+}
+print(captured());
+
+let i = 0;
+while (i < 3) {
+    ++i;
+}
+print(i);
