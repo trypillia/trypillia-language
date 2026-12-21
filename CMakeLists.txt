@@ -265,6 +265,10 @@ trypillia_link_whole_aot(trypillia-test)
 add_executable(trypillia-diagnostics-test tests/diagnostics_test.cpp)
 trypillia_link_whole_aot(trypillia-diagnostics-test)
 
+# Every global the VM defines must be known to the semantic analyzer.
+add_executable(trypillia-stdlib-symbols-test tests/stdlib_symbols_test.cpp)
+trypillia_link_whole_aot(trypillia-stdlib-symbols-test)
+
 # AOT differential tests: every program in aot_tests is run through the
 # interpreter and through `build --aot`; stdout and exit code must match.
 # AOT output is x86-64 ELF, so these only run on x86-64 Linux.
@@ -274,6 +278,7 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") A
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME trypillia_diagnostics COMMAND trypillia-diagnostics-test diagnostics_tests
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME trypillia_stdlib_symbols COMMAND trypillia-stdlib-symbols-test)
     # The CLI only prints analyzer errors and keeps going, so check the output explicitly:
     # mutual recursion between top-level functions must analyse cleanly.
     add_test(NAME trypillia_fn_recursion_analysis
