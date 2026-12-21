@@ -1,0 +1,29 @@
+class A {
+    let x;
+    fn init(n) { this.x = n; }
+    fn get() { return this.x; }
+}
+
+class B < A {
+    fn twice() { return this.get() * 2; }
+}
+
+class C < B {
+}
+
+class D < A {
+    fn init(n) { super.init(n + 1); }
+}
+
+class E {
+    fn hello() { return "hi"; }
+}
+
+class F < E {
+}
+
+print(B(21).twice());
+print(C(5).get());
+print(D(1).get());
+print(E().hello());
+print(F().hello());

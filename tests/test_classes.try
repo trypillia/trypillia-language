@@ -121,4 +121,30 @@ describe("classes", fn() {
         assertEq(p1.x, 10);
         assertEq(p2.x, 3);
     });
+
+    it("subclass without init inherits the parent constructor", fn() {
+        class Base {
+            let v;
+            fn init(n) { this.v = n; }
+            fn get() { return this.v; }
+        }
+        class Child < Base {
+            fn twice() { return this.get() * 2; }
+        }
+        class Grandchild < Child {
+        }
+        assertEq(Child(21).twice(), 42);
+        assertEq(Grandchild(5).get(), 5);
+    });
+
+    it("subclass with its own init still uses it", fn() {
+        class Base {
+            let v;
+            fn init(n) { this.v = n; }
+        }
+        class Child < Base {
+            fn init(n) { super.init(n + 1); }
+        }
+        assertEq(Child(1).v, 2);
+    });
 });

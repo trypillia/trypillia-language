@@ -1129,7 +1129,9 @@ class CompilerVisitor : public ASTVisitor
             }
             compileMethod(method, node);
         }
-        if (!hasInit)
+        // A class without its own constructor gets an empty one, unless it has a parent: OP_INHERIT
+        // has already copied the parent's `init` into it, and an empty one here would replace it.
+        if (!hasInit && node->parentName.empty())
         {
             Token emptyToken;
             emptyToken.type = TokenType::UNKNOWN;
