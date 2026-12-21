@@ -1,0 +1,37 @@
+// Instantiating a class that still has an abstract method fails when it runs. A class that is not
+// abstract yet leaves one unimplemented is reported where it is declared, and every attempt to
+// create an instance of it is an error.
+interface Shape {
+    fn area();
+    fn name();
+}
+trait Loud {
+    fn shout() { return this.speak() + "!"; }
+}
+
+abstract class Animal {
+    abstract fn speak();
+    fn describe() { return this.speak(); }
+}
+class Dog < Animal implements Loud {
+    fn speak() { return "woof"; }
+}
+class Mute < Animal { } // expect: W0010
+class Square implements Shape { // expect: W0010
+    fn area() { return 1; }
+}
+class Circle implements Shape {
+    fn area() { return 1; }
+    fn name() { return "circle"; }
+}
+
+// `implements` replaces what was inherited, so the abstract go() wins over Base's.
+class Base { fn go() { return 1; } }
+interface Runner { fn go(); }
+class Kid < Base implements Runner { } // expect: W0010
+
+print(Dog().shout(), Circle().area());
+print(Animal()); // expect: error
+print(Mute()); // expect: error
+print(Square()); // expect: error
+print(Kid()); // expect: error

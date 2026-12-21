@@ -50,6 +50,24 @@ class SemanticVisitor : public ASTVisitor
     bool nextFunctionIsMethod = false;
     // Functions declared directly in each open scope, to spot a name declared twice in one place.
     std::map<const SymbolTable *, std::set<std::string>> declaredFunctions;
+
+    // What is known of a class, trait or interface: the instance methods its table holds once the VM
+    // has run the declaration (true = abstract). `known` is false when something it is built from
+    // could not be looked up, and then nothing is concluded from it.
+    struct ClassInfo
+    {
+        bool isAbstract = false;
+        bool known = true;
+        std::map<std::string, bool> methods;
+    };
+    std::map<std::string, ClassInfo> classInfos;
+    std::set<std::string> redeclaredClasses;
+
+    // Set while the methods of a class are visited.
+    const ClassInfo *currentParentInfo = nullptr;
+    std::string currentParentName;
+    bool currentClassHasParent = false;
+    bool inClassBody = false;
     std::vector<DeferredUse> deferredUses;
     std::string currentNamespace = "";
     std::map<std::string, std::string> useAliases;
@@ -94,11 +112,16 @@ class SemanticVisitor : public ASTVisitor
 
     void warn(const std::string &code, const std::string &message, int line, int column)
     {
+        warn(code, message, line, column, currentFilename);
+    }
+
+    void warn(const std::string &code, const std::string &message, int line, int column, const std::string &file)
+    {
         Diagnostic diagnostic;
         diagnostic.severity = Severity::Warning;
         diagnostic.code = code;
         diagnostic.message = message;
-        diagnostic.file = currentFilename;
+        diagnostic.file = file;
         diagnostic.line = line;
         diagnostic.column = column;
         ErrorHandling::report(diagnostic);
@@ -164,6 +187,100 @@ class SemanticVisitor : public ASTVisitor
             return;
         warn("W0008", "Assignment used as a condition; did you mean '=='?", assignment->assign.line,
              assignment->assign.column);
+    }
+
+    const ClassInfo *findClass(const std::string &name)
+    {
+        auto it = classInfos.find(resolveName(name));
+        return it == classInfos.end() ? nullptr : &it->second;
+    }
+
+    ClassInfo &registerClass(const std::string &key, ClassInfo info)
+    {
+        if (classInfos.count(key))
+            redeclaredClasses.insert(key);
+        return classInfos[key] = std::move(info);
+    }
+
+    // The instance methods a class ends up with after its statement has run: the parent's, then those
+    // of every `implements` entry (which replace them), then its own; a class without a parent that
+    // has no `init` of its own gets an empty one from the compiler.
+    ClassInfo buildClassInfo(const ClassNode *node)
+    {
+        ClassInfo info;
+        info.isAbstract = node->isAbstract;
+        if (!node->parentName.empty())
+        {
+            const ClassInfo *parent = findClass(node->parentName);
+            if (parent && parent->known)
+                info.methods = parent->methods;
+            else
+                info.known = false;
+        }
+        for (const auto &name : node->interfaceNames)
+        {
+            const ClassInfo *mixin = findClass(name);
+            if (mixin && mixin->known)
+            {
+                for (const auto &method : mixin->methods)
+                    info.methods[method.first] = method.second;
+            }
+            else
+            {
+                info.known = false;
+            }
+        }
+        bool hasInit = false;
+        for (const FunctionNode *method : node->methods)
+        {
+            if (method->isStatic)
+                continue;
+            info.methods[method->name] = method->isAbstract;
+            if (method->name == "init")
+                hasInit = true;
+        }
+        if (!hasInit && node->parentName.empty())
+            info.methods["init"] = false;
+        return info;
+    }
+
+    // A trait or interface contributes its own methods; a parent interface listed after `<` is not
+    // merged in by the VM.
+    void registerMixin(const std::string &key, const std::vector<FunctionNode *> &methods)
+    {
+        ClassInfo info;
+        for (const FunctionNode *method : methods)
+        {
+            info.methods[method->name] = method->isAbstract;
+        }
+        registerClass(key, info);
+    }
+
+    // `Name(...)` on a class that cannot be instantiated fails when it runs.
+    void checkInstantiation(const Symbol *symbol, const std::string &lexeme, int argc, const std::string &file,
+                            int line, int column)
+    {
+        if (!symbol || argc < 0 || symbol->type != "class" || redeclaredClasses.count(symbol->name))
+            return;
+        auto it = classInfos.find(symbol->name);
+        if (it == classInfos.end() || !it->second.known)
+            return;
+        const ClassInfo &info = it->second;
+        if (info.isAbstract)
+        {
+            error("Cannot instantiate abstract class '" + lexeme + "'", line, column, file);
+            return;
+        }
+        for (const auto &method : info.methods)
+        {
+            if (method.second)
+            {
+                error("Cannot instantiate class '" + lexeme + "' because abstract method '" + method.first +
+                          "' is not implemented",
+                      line, column, file);
+                return;
+            }
+        }
     }
 
     void pushScope()
@@ -250,6 +367,7 @@ class SemanticVisitor : public ASTVisitor
         }
         reportUse(symbol, lexeme, kind, currentFilename, token.line, token.column);
         checkArity(symbol, lexeme, argc, currentFilename, token.line, token.column);
+        checkInstantiation(symbol, lexeme, argc, currentFilename, token.line, token.column);
     }
 
   public:
@@ -269,8 +387,10 @@ class SemanticVisitor : public ASTVisitor
                 symbol = rootScope->resolve(use.fallback);
             reportUse(symbol, use.lexeme, use.kind, use.file, use.line, use.column);
             checkArity(symbol, use.lexeme, use.argc, use.file, use.line, use.column);
+            checkInstantiation(symbol, use.lexeme, use.argc, use.file, use.line, use.column);
         }
         deferredUses.clear();
+
     }
 
     ~SemanticVisitor()
@@ -383,6 +503,17 @@ class SemanticVisitor : public ASTVisitor
         if (!symbol)
         {
             error("'super' can only be used inside a method", node->keyword.line, node->keyword.column);
+            return;
+        }
+        if (inClassBody && !currentClassHasParent)
+        {
+            error("'super' cannot be used in a class that has no parent", node->keyword.line, node->keyword.column);
+            return;
+        }
+        if (currentParentInfo && currentParentInfo->known && !currentParentInfo->methods.count(node->method.lexeme))
+        {
+            error("Superclass '" + currentParentName + "' has no method '" + node->method.lexeme + "'",
+                  node->method.line, node->method.column);
         }
     }
 
@@ -676,6 +807,39 @@ class SemanticVisitor : public ASTVisitor
         classSymbol.isConst = true;
         currentScope->define(classSymbol);
 
+        // Running the class statement looks up the parent and everything it implements.
+        if (!node->parentName.empty())
+            checkUse(node->parentNameToken, UseKind::Read);
+        for (const Token &token : node->interfaceTokens)
+            checkUse(token, UseKind::Read);
+
+        const ClassInfo *parentInfo = node->parentName.empty() ? nullptr : findClass(node->parentName);
+        ClassInfo &info = registerClass(actualName, buildClassInfo(node));
+        if (info.known && !info.isAbstract)
+        {
+            std::string missing;
+            for (const auto &method : info.methods)
+            {
+                if (method.second)
+                    missing += (missing.empty() ? "" : ", ") + method.first;
+            }
+            if (!missing.empty())
+            {
+                warn("W0010", "Class '" + node->name + "' does not implement abstract method(s) " + missing +
+                                  "; it cannot be instantiated",
+                     node->nameToken.line, node->nameToken.column);
+            }
+        }
+
+        const ClassInfo *savedParentInfo = currentParentInfo;
+        std::string savedParentName = currentParentName;
+        bool savedHasParent = currentClassHasParent;
+        bool savedInClass = inClassBody;
+        inClassBody = true;
+        currentParentInfo = parentInfo;
+        currentParentName = node->parentName;
+        currentClassHasParent = !node->parentName.empty();
+
         pushScope();
         Symbol thisSymbol;
         thisSymbol.name = "this";
@@ -703,6 +867,11 @@ class SemanticVisitor : public ASTVisitor
             method->accept(this);
         }
         popScope();
+
+        currentParentInfo = savedParentInfo;
+        currentParentName = savedParentName;
+        currentClassHasParent = savedHasParent;
+        inClassBody = savedInClass;
     }
 
     void visit(InterfaceNode *node) override
@@ -716,6 +885,7 @@ class SemanticVisitor : public ASTVisitor
         ifaceSymbol.type = "interface";
         ifaceSymbol.isConst = true;
         currentScope->define(ifaceSymbol);
+        registerMixin(actualName, node->methods);
 
         pushScope();
         Symbol thisSymbol;
@@ -744,6 +914,7 @@ class SemanticVisitor : public ASTVisitor
         traitSymbol.type = "trait";
         traitSymbol.isConst = true;
         currentScope->define(traitSymbol);
+        registerMixin(actualName, node->methods);
 
         pushScope();
         Symbol thisSymbol;

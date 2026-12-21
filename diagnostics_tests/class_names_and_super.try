@@ -1,0 +1,14 @@
+class A { fn go() { return 1; } }
+class B < A { fn f() { return super.go(); } }
+class C < A { fn f() { return super.nope(); } } // expect: error
+class D { fn f() { return super.go(); } } // expect: error
+class E < Missing { } // expect: error
+class F implements MissingTrait { } // expect: error
+
+// Inside a function the lookup happens when it runs, so a class declared further down is fine.
+fn late() {
+    class G < LaterDeclared { }
+    return G;
+}
+class LaterDeclared { }
+print(B, C, D, E, F, late);

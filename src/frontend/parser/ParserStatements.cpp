@@ -655,6 +655,7 @@ ClassNode *Parser::parseClass()
 
     // Parse optional implements clause
     std::vector<std::string> interfaceNames;
+    std::vector<Token> interfaceTokens;
     Token keywordImplements;
     keywordImplements.type = TokenType::UNKNOWN;
     if (currentToken.type == TokenType::IMPLEMENTS)
@@ -666,6 +667,7 @@ ClassNode *Parser::parseClass()
             Token iface = currentToken;
             consume(TokenType::IDENTIFIER);
             interfaceNames.push_back(iface.lexeme);
+            interfaceTokens.push_back(iface);
         } while (match(TokenType::COMMA));
     }
 
@@ -760,6 +762,7 @@ ClassNode *Parser::parseClass()
     auto node = new ClassNode(name.lexeme, keywordClass, name, parentName, keywordLess, parentNameToken,
                               keywordImplements, leftBrace, methods, fields, rightBrace);
     node->interfaceNames = interfaceNames;
+    node->interfaceTokens = interfaceTokens;
     return node;
 }
 

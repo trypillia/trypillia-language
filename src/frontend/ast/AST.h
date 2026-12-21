@@ -829,6 +829,7 @@ class ClassNode : public StmtNode
     Token parentNameToken;
 
     std::vector<std::string> interfaceNames;
+    std::vector<Token> interfaceTokens; // where each name in `implements` is written
     Token keywordImplements;
 
     Token leftBrace;
