@@ -1,0 +1,18 @@
+// A property can be added to an instance at any time, so `this.name` is only suspicious when the
+// name is declared or assigned nowhere in the program.
+class Point {
+    let x;
+    fn init(x, y) { this.x = x; this.y = y; }
+    fn sum() { return this.x + this.y + this.extra; }
+    fn bad() { return this.zed; } // expect: W0011
+    fn typo() { return this.sumn(); } // expect: W0011
+}
+let p = Point(1, 2);
+p.extra = 3;
+print(p.sum(), p.bad(), p.typo());
+
+// Nothing is concluded about a class whose parent is unknown: the parent may provide it.
+class Orphan < Unknown { // expect: error
+    fn m() { return this.fromParent; }
+}
+print(Orphan);

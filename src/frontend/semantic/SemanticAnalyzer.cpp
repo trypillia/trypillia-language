@@ -63,10 +63,23 @@ class SemanticVisitor : public ASTVisitor
     std::map<std::string, ClassInfo> classInfos;
     std::set<std::string> redeclaredClasses;
 
+    // Every field, method and assigned property name in the program, and the `this.name` reads
+    // to check against them once the whole program has been seen.
+    struct ThisRead
+    {
+        std::string name;
+        std::string file;
+        int line;
+        int column;
+    };
+    std::set<std::string> propertyNames;
+    std::vector<ThisRead> thisReads;
+
     // Set while the methods of a class are visited.
     const ClassInfo *currentParentInfo = nullptr;
     std::string currentParentName;
     bool currentClassHasParent = false;
+    bool currentClassKnown = true;
     bool inClassBody = false;
     std::vector<DeferredUse> deferredUses;
     std::string currentNamespace = "";
@@ -252,6 +265,7 @@ class SemanticVisitor : public ASTVisitor
         for (const FunctionNode *method : methods)
         {
             info.methods[method->name] = method->isAbstract;
+            propertyNames.insert(method->name);
         }
         registerClass(key, info);
     }
@@ -391,6 +405,14 @@ class SemanticVisitor : public ASTVisitor
         }
         deferredUses.clear();
 
+        for (const auto &read : thisReads)
+        {
+            // `then` is provided by the VM on promise instances.
+            if (!propertyNames.count(read.name) && read.name != "then")
+                warn("W0011", "Property '" + read.name + "' is never declared or assigned anywhere in the program",
+                     read.line, read.column, read.file);
+        }
+        thisReads.clear();
     }
 
     ~SemanticVisitor()
@@ -520,10 +542,13 @@ class SemanticVisitor : public ASTVisitor
     void visit(GetExpr *node) override
     {
         node->object->accept(this);
+        if (dynamic_cast<ThisExpr *>(node->object) && currentClassKnown)
+            thisReads.push_back({node->name.lexeme, currentFilename, node->name.line, node->name.column});
     }
 
     void visit(SetExpr *node) override
     {
+        propertyNames.insert(node->name.lexeme);
         node->object->accept(this);
         node->value->accept(this);
     }
@@ -815,6 +840,10 @@ class SemanticVisitor : public ASTVisitor
 
         const ClassInfo *parentInfo = node->parentName.empty() ? nullptr : findClass(node->parentName);
         ClassInfo &info = registerClass(actualName, buildClassInfo(node));
+        for (const auto &field : node->fields)
+            propertyNames.insert(field->name);
+        for (const auto &method : node->methods)
+            propertyNames.insert(method->name);
         if (info.known && !info.isAbstract)
         {
             std::string missing;
@@ -834,11 +863,13 @@ class SemanticVisitor : public ASTVisitor
         const ClassInfo *savedParentInfo = currentParentInfo;
         std::string savedParentName = currentParentName;
         bool savedHasParent = currentClassHasParent;
+        bool savedKnown = currentClassKnown;
         bool savedInClass = inClassBody;
         inClassBody = true;
         currentParentInfo = parentInfo;
         currentParentName = node->parentName;
         currentClassHasParent = !node->parentName.empty();
+        currentClassKnown = info.known;
 
         pushScope();
         Symbol thisSymbol;
@@ -871,6 +902,7 @@ class SemanticVisitor : public ASTVisitor
         currentParentInfo = savedParentInfo;
         currentParentName = savedParentName;
         currentClassHasParent = savedHasParent;
+        currentClassKnown = savedKnown;
         inClassBody = savedInClass;
     }
 
