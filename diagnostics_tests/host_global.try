@@ -1,0 +1,3 @@
+// `hostThing` is not defined in this file: a board or an embedding application would provide
+// it. The analysis reports it unless it is declared with --global=hostThing.
+print(hostThing()); // expect: error

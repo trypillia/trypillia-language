@@ -25,6 +25,7 @@ struct ParsedArgs
     bool freestanding = false; // build: bare-metal object output (implies --aot, no linking)
     std::string entry;         // build --freestanding: entry function (default kmain)
     bool noCheck = false;      // run/build anyway when the semantic analysis reports errors
+    std::vector<std::string> globals; // --global=NAME: names the host provides (check/run/build)
 
     std::optional<std::string> helpForCommand;
 

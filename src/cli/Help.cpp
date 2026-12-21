@@ -36,6 +36,8 @@ OPTIONS:
         --coverage           Collect code coverage and write LCOV output to
                              coverage.info after execution. Implies running the file.
         --no-check           Run or build even if the analysis found errors.
+        --global=NAME        Treat NAME as a global the host provides (e.g. a board
+                             function). Can be repeated.
 
 EXAMPLES:
     Run a source file:
@@ -141,6 +143,9 @@ DESCRIPTION:
     Parses FILE and runs the semantic analysis on it (including the files it
     imports), then prints every problem as `file:line:col: severity[code]: message`.
     Warnings do not change the exit status; errors make it 1.
+
+    Use --global=NAME (repeatable) for names that exist only on the target, such as
+    the functions a board provides, so they are not reported as undefined.
 
 EXAMPLES:
     Check a source file:

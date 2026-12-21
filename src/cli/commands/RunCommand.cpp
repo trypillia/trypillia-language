@@ -57,6 +57,8 @@ int runCommand(const ParsedArgs &args, const std::string &programName, const std
 
     SemanticAnalyzer semanticAnalyzer;
     semanticAnalyzer.currentFilename = inputFile;
+    for (const auto &name : args.globals)
+        semanticAnalyzer.extraGlobals.push_back(name);
     SymbolTable *globals = semanticAnalyzer.analyze(ast);
 
     if (!args.noCheck && !ErrorHandling::getErrors().empty())

@@ -281,7 +281,7 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") A
     add_test(NAME trypillia_stdlib_symbols COMMAND trypillia-stdlib-symbols-test)
 
     # Running a program that the analysis found errors in is refused, unless --no-check is
-    # given.
+    # given; --global=NAME declares a name the host provides.
     add_test(NAME trypillia_run_refuses_errors
              COMMAND trypillia ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/undefined_var.try)
     set_tests_properties(trypillia_run_refuses_errors PROPERTIES
@@ -290,6 +290,12 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") A
              COMMAND trypillia --no-check ${CMAKE_CURRENT_SOURCE_DIR}/aot_tests/undefined_var.try)
     set_tests_properties(trypillia_run_no_check PROPERTIES
         PASS_REGULAR_EXPRESSION "Panic: Undefined variable")
+    add_test(NAME trypillia_check_without_global
+             COMMAND trypillia check ${CMAKE_CURRENT_SOURCE_DIR}/diagnostics_tests/host_global.try)
+    set_tests_properties(trypillia_check_without_global PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME trypillia_check_with_global
+             COMMAND trypillia check --global=hostThing
+                     ${CMAKE_CURRENT_SOURCE_DIR}/diagnostics_tests/host_global.try)
     # The CLI only prints analyzer errors and keeps going, so check the output explicitly:
     # mutual recursion between top-level functions must analyse cleanly.
     add_test(NAME trypillia_fn_recursion_analysis

@@ -80,6 +80,10 @@ std::optional<ParsedArgs> parseArgs(int argc, char **argv)
             {
                 out.noCheck = true;
             }
+            else if (arg.rfind("--global=", 0) == 0)
+            {
+                out.globals.push_back(arg.substr(9));
+            }
             else if (isCommandKeyword(arg))
             {
                 if (st == State::ScanFlags)
