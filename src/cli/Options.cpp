@@ -76,6 +76,10 @@ std::optional<ParsedArgs> parseArgs(int argc, char **argv)
             {
                 out.entry = arg.substr(8);
             }
+            else if (arg == "--no-check")
+            {
+                out.noCheck = true;
+            }
             else if (isCommandKeyword(arg))
             {
                 if (st == State::ScanFlags)

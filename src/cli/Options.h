@@ -24,6 +24,7 @@ struct ParsedArgs
     bool aot = false;
     bool freestanding = false; // build: bare-metal object output (implies --aot, no linking)
     std::string entry;         // build --freestanding: entry function (default kmain)
+    bool noCheck = false;      // run/build anyway when the semantic analysis reports errors
 
     std::optional<std::string> helpForCommand;
 

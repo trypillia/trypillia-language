@@ -35,6 +35,7 @@ OPTIONS:
     -V, --version            Print version information and exit.
         --coverage           Collect code coverage and write LCOV output to
                              coverage.info after execution. Implies running the file.
+        --no-check           Run or build even if the analysis found errors.
 
 EXAMPLES:
     Run a source file:
@@ -156,6 +157,10 @@ ARGUMENTS:
     <FILE>                   A .try source file to execute.
     [ARGS...]                Optional values passed to the program, accessible
                              via the `os` standard library module.
+
+DESCRIPTION:
+    The file is analysed first. If the analysis finds errors, they are printed and
+    the program is not run; pass --no-check to run it anyway.
 
 EXAMPLES:
     Run a source file:

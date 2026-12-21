@@ -49,7 +49,9 @@ class Gen:
                 return r.choice(nums)
             return r.choice(NUMS)
         if r.random() < 0.15:
-            return "(%s%s)" % (r.choice(["-", "~"]), self.nexpr(scope, d - 1))
+            # The operand is parenthesised: "-" followed by a negative literal would otherwise
+            # read "--0.25", the prefix decrement operator.
+            return "(%s(%s))" % (r.choice(["-", "~"]), self.nexpr(scope, d - 1))
         return "(%s %s %s)" % (self.nexpr(scope, d - 1), r.choice(NUM_BIN), self.nexpr(scope, d - 1))
 
     def bexpr(self, scope, d):

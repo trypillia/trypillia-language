@@ -10,6 +10,10 @@
 #
 # The interpreter is the oracle. An AOT build that "succeeds" but behaves
 # differently is exactly the class of bug this suite exists to catch.
+#
+# Some programs here are wrong on purpose (a call with the wrong number of arguments, an
+# undefined name) to compare the run-time panics. Both tools are given --no-check so the
+# analysis does not stop them before that point.
 
 set -u
 
@@ -62,7 +66,7 @@ for src in "$DIR"/*.try; do
     bin_native="$(to_native "$bin")"
 
     if [[ "$name" == reject_* ]]; then
-        if ${EMU[@]+"${EMU[@]}"} "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
+        if ${EMU[@]+"${EMU[@]}"} "$TRY" build --no-check --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
             note_fail "$name" "expected build --aot to be refused, but it succeeded"
         elif [ -e "$bin" ]; then
             note_fail "$name" "build was refused but left a binary behind"
@@ -73,7 +77,7 @@ for src in "$DIR"/*.try; do
         continue
     fi
 
-    timeout 30 ${EMU[@]+"${EMU[@]}"} "$TRY" "$src_native" >"$WORK/$name.exp.out" 2>"$WORK/$name.exp.err"
+    timeout 30 ${EMU[@]+"${EMU[@]}"} "$TRY" --no-check "$src_native" >"$WORK/$name.exp.out" 2>"$WORK/$name.exp.err"
     exp_rc=$?
 
     # The interpreter exits 0 even after a parse error (it runs the statements
@@ -83,7 +87,7 @@ for src in "$DIR"/*.try; do
         continue
     fi
 
-    if ! ${EMU[@]+"${EMU[@]}"} "$TRY" build --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
+    if ! ${EMU[@]+"${EMU[@]}"} "$TRY" build --no-check --aot "$src_native" "$bin_native" >"$WORK/$name.build" 2>&1; then
         note_fail "$name" "build --aot failed:" "$(tail -3 "$WORK/$name.build" | tr '\n' ' ')"
         continue
     fi

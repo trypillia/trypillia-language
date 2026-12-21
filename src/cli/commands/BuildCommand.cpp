@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 
+#include "../../utils/ErrorHandling.h"
 #include "../../frontend/ast/ASTOptimizer.h"
 #include "../../frontend/lexer/Lexer.h"
 #include "../../frontend/parser/Parser.h"
@@ -91,6 +92,16 @@ int buildCommand(const ParsedArgs &args, const std::string &programName, const s
     SemanticAnalyzer semanticAnalyzer;
     semanticAnalyzer.currentFilename = inputFile;
     SymbolTable *globals = semanticAnalyzer.analyze(ast);
+
+    if (!args.noCheck && !ErrorHandling::getErrors().empty())
+    {
+        // The errors have been printed already.
+        std::cerr << "Not building: the program has " << ErrorHandling::getErrors().size()
+                  << " error(s). Use --no-check to build it anyway." << std::endl;
+        delete ast;
+        delete globals;
+        return 1;
+    }
 
     Compiler compiler;
     compiler.currentFilename = inputFile;
